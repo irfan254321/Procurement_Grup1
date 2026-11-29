@@ -73,9 +73,20 @@ def epcis(db, world, order, step, disposition, source, *, action="OBSERVE", meas
                (epc,tick,step,disposition,json.dumps(data)))
 
 
+def persist_approval_audits(db, world):
+    for event in world.pop('approval_audit_outbox', []):
+        db.execute('''INSERT INTO procurement_approval_audit
+            (run_id,rfq,revision,actor,action,tick,day,payload)
+            SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS (
+              SELECT 1 FROM procurement_approval_audit WHERE run_id=? AND rfq=? AND revision=? AND action=?)''',
+            (world.get('run_id'),event['rfq'],event['revision'],event['actor'],event['action'],event['tick'],event['day'],json.dumps(event),
+             world.get('run_id'),event['rfq'],event['revision'],event['action']))
+
+
 def capture_turn(db, world):
     """Persist the current turn in the caller's transaction."""
     capacity_alerts(db, world)
+    persist_approval_audits(db, world)
     tick = world["tick"]
     history = world["history"]
     event = history[0] if history and history[0]["tick"] == tick else {}
@@ -100,6 +111,7 @@ def _schedule_negotiations(db, world, cycle, case, event):
                    "WHERE cycle=? AND json_extract(payload,'$.state')='Dijadwalkan'", (cycle,))
         for offset, candidate in enumerate(case["candidates"]):
             schedule_partner(db, cycle, candidate["name"], stage="Negosiasi harga",
+                             product=case.get("product"), product_label=case.get("product_label"),
                              scheduled_tick=tick + 1 + offset * (2 * NEGOTIATION_ROUNDS + 2),
                              day=day, state="Dijadwalkan", actual_tick=None)
     if event.get("allocations"):
@@ -107,6 +119,7 @@ def _schedule_negotiations(db, world, cycle, case, event):
         for carrier in carriers:
             active = online(world, carrier)
             schedule_partner(db, cycle, carrier, stage="Penawaran ekspedisi",
+                             product=case.get("product"), product_label=case.get("product_label"),
                              scheduled_tick=tick + 1 if active else None, day=day,
                              state="Dijadwalkan" if active else "Offline", actual_tick=None)
 
@@ -114,7 +127,9 @@ def _schedule_negotiations(db, world, cycle, case, event):
 def _record_vendor_negotiation(db, world, cycle, product_name, meeting, role):
     tick, day = world["tick"], world["day"]
     vendor = meeting["vendor"]
-    payload = {"day": day, "vendor": vendor, "round": meeting["round"], **meeting["event"]}
+    product = next((item for item in world["products"] if item["name"] == product_name), {})
+    payload = {"day": day, "vendor": vendor, "round": meeting["round"], "product": product_name,
+               "product_label": product.get("display_name", product_name), **meeting["event"]}
     state = "Berlangsung"
     if role == "deal":
         state = {"accept": "Sepakat", "reject": "Gagal sepakat"}.get(payload["action"], state)
@@ -122,8 +137,7 @@ def _record_vendor_negotiation(db, world, cycle, product_name, meeting, role):
     for company in {BIZ, vendor}:
         add_log(db, company, tick, cycle, "negotiation", payload)
 
-    reference = next((product["reference"] for product in world["products"]
-                      if product["name"] == product_name), 0)
+    reference = product.get("reference", 0)
     if reference > 0 and payload["amount"] > reference * 1.15:
         alert(db, tick, "price_spike", vendor, (payload["amount"] / reference - 1) * 2,
               "Tawaran melampaui harga acuan katalog lebih dari 15%.")
@@ -149,7 +163,8 @@ def _record_carrier_quotation(db, world, cycle, quotation):
         schedule_partner(db, cycle, carrier, stage="Penawaran ekspedisi", actual_tick=tick if active else None,
                          state="Dibandingkan" if active else "Offline", day=day)
         add_log(db, carrier, tick, cycle, "carrier_quote", {
-            "product": quotation["product"], "deadline_days": quotation["deadline_days"], "options": options,
+            "product": quotation["product"], "product_label": quotation.get("product_label"),
+            "deadline_days": quotation["deadline_days"], "options": options,
         })
 
 
@@ -193,10 +208,35 @@ def _record_inspection(db, world, order, inspection):
 def _refresh_cycle_outputs(db, world, cycle, case):
     history = list(reversed(logs(db, BIZ, cycle, 400)))
     report = procurement_outputs(world, case, history)
+    trace = case.get("plan_trace", {})
+    orders = case.get("orders", [])
+    previous = db.execute("SELECT payload FROM procurement_cycles WHERE cycle=?", (cycle,)).fetchone()
+    prior = json.loads(previous[0]).get("plan_trace", {}) if previous else {}
+    proposed = trace.get("funding_option") or orders
+    allocation = prior.get("allocation")
+    if not allocation and proposed and not any("received_quantity" in order for order in proposed):
+        allocation = [{key: order.get(key) for key in
+                       ("vendor", "quantity", "unit_cost", "goods_cost", "freight", "vat", "invoice", "lead_days", "route")}
+                      for order in proposed]
+    report["plan_trace"] = {
+        "need": trace.get("need"), "offers": case.get("offers", []),
+        "invited": [{"vendor": item["name"], "capacity": item["capacity"]}
+                    for item in case.get("candidates", [])],
+        "carrier_quotes": next((row.get("orders", []) for row in reversed(history)
+                                if row["kind"] == "carrier_quote"), []),
+        "allocation": allocation, "funding_option": bool(trace.get("funding_option")),
+        "finance": trace.get("finance"), "decision": trace.get("decision"),
+        "actual": [{key: order.get(key) for key in
+                    ("id", "vendor", "quantity", "received_quantity", "damaged_quantity", "invoice_original",
+                     "invoice", "expected_invoice", "paid_invoice", "status")}
+                   for order in orders if "received_quantity" in order],
+    }
     db.execute("INSERT OR REPLACE INTO procurement_cycles VALUES (?,?,?)",
                (cycle, world["tick"], json.dumps(report)))
     db.execute("DELETE FROM delivery_schedules WHERE cycle=?", (cycle,))
     for lot in report["delivery_schedule"]["lots"]:
+        if not case.get("batch_id"):
+            continue
         payload = json.dumps(lot)
         for company in {BIZ, lot["vendor"], lot.get("carrier")} - {None, "Pemasok arsip"}:
             db.execute("INSERT OR REPLACE INTO delivery_schedules VALUES (?,?,?,?)",
@@ -208,6 +248,7 @@ def _public_procurement_cycles(db):
     for cycle, tick, payload in db.execute(
             "SELECT cycle,tick,payload FROM procurement_cycles ORDER BY tick DESC LIMIT 20"):
         outputs = json.loads(payload)
+        outputs.pop("plan_trace", None)
         history = outputs["negotiation_history"]
         outputs["negotiation_history"] = {
             "rounds_count": len(history["rounds"]),
@@ -218,10 +259,36 @@ def _public_procurement_cycles(db):
     return cycles
 
 
+def company_procurement_plans(db, world):
+    case = world.get("case") or {}
+    current = case.get("rfq_id") or case.get("batch_id")
+    plans = []
+    for cycle, tick, payload in db.execute(
+            "SELECT cycle,tick,payload FROM procurement_cycles ORDER BY tick DESC,cycle DESC"):
+        output = json.loads(payload)
+        purchase = output["purchase_plan"]
+        plans.append({"rfq": cycle, "tick": tick,
+                      "product": purchase.get("product_label") or purchase["product"],
+                      "requested_units": purchase["requested_units"], **output.get("plan_trace", {})})
+    drafts = world.get("procurement_drafts", {})
+    for plan in plans:
+        if draft := drafts.get(plan["rfq"]):
+            plan["human_approval"] = {key: value for key, value in draft.items() if key not in {"case", "vendor_prices"}}
+            plan["human_approval"]["deadline_day"] = draft["case"]["deadline_day"]
+            plan["human_approval"]["current_day"] = world["day"]
+            plan["human_approval"]["current_stock"] = next(
+                (product["units"] for product in world["products"] if product["name"] == draft["product"]), 0)
+    plans.sort(key=lambda plan: plan.get("human_approval", {}).get("state") not in {"pending", "stale", "approved"})
+    active = current if world["phase"] not in {"buyer", "seller", "stock"} and any(
+        plan["rfq"] == current for plan in plans) else None
+    return {"run_id": world.get("run_id"), "active_rfq": active, "plans": plans}
+
+
 def control_tower(db, world):
     cycles = _public_procurement_cycles(db)
     suppliers = world["suppliers"]
-    lead = min((supplier["lead_days"] for supplier in suppliers.values() if supplier.get("lead_days")), default=1)
+    lead = min((supplier["lead_days"] for name, supplier in suppliers.items()
+                if supplier.get("lead_days") and online(world, name)), default=1)
     return {
         "cycles": cycles,
         "forecast": [forecast_demand(product, world["day"], lead) for product in world["products"]],

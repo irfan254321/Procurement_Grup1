@@ -7,7 +7,7 @@ from datasets.purchases import RETIRED_SUPPLIER, read_purchases
 from paths import DATA, ROOT
 
 MIN_MARKUP = 1.15
-MODEL_VERSION = 2
+MODEL_VERSION = 3
 AGENTS = {
     "stock": ("Stock", "Mendeteksi kebutuhan restok", "Restok perlu", "Stok cukup"),
     "finance": ("Keuangan", "Menilai kas dan margin restok", "Layak", "Tahan"),

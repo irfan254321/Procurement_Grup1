@@ -20,11 +20,41 @@ Jalankan server langsung dari PowerShell di folder proyek.
 .\electronics\.venv\Scripts\python.exe electronics/agent.py
 ```
 
-Biarkan PowerShell terbuka selama aplikasi dipakai. Tekan **Ctrl+C** untuk menghentikan server. Jika port 8081 masih terpakai, cek terminal lama dan hentikan server di sana. Jika lingkungan Python belum ada atau dependensi di `requirements.txt` berubah, jalankan kembali perintah instalasi. [Buka BIZ District di localhost:8081](http://127.0.0.1:8081)
+Biarkan PowerShell terbuka selama aplikasi dipakai. Tekan **Ctrl+C** untuk menghentikan server. Jika port 8081 dipakai aplikasi lain, tambahkan `--port 8085` pada perintah di atas dan gunakan port tersebut. Jika lingkungan Python belum ada atau dependensi di `requirements.txt` berubah, jalankan kembali perintah instalasi. [Buka BIZ District di localhost:8081](http://127.0.0.1:8081)
 
 Jika pilihan **Otomatis · awal acak** ditolak setelah pembaruan, hentikan server yang lama, jalankan ulang perintah di atas dari folder proyek yang diperbarui, lalu muat ulang halaman.
 
 SQLite sudah tersedia melalui Python. Saat pertama kali berjalan, server membuat `electronics/data/electronics.sqlite3` untuk menyimpan stok, kas, antrean, transaksi, pajak, dan giliran terakhir. Server memakai database yang sama saat dibuka kembali. Git mengecualikan lingkungan Python, database, hasil model `models.joblib`, dan log server.
+
+## Domain lokal
+
+Pengaturan ini memberi nama alamat di komputer sendiri. Buka PowerShell sebagai Administrator dari root proyek dan jalankan satu kali.
+
+~~~powershell
+python electronics/local_domains.py
+~~~
+
+Hentikan server lama dengan Ctrl+C, kemudian jalankan kembali dari PowerShell biasa.
+
+~~~powershell
+.\electronics\.venv\Scripts\python.exe electronics/agent.py
+~~~
+
+| Halaman | Alamat lokal |
+| --- | --- |
+| Tower Agent · peta distrik | http://www.toweragent.com/ |
+| PT. Biz Indonesia Market | http://www.bizdistrik.com/ |
+| CloudSoft | http://www.cloudsoft-bizdistrik.com/ |
+| FurniWorks | http://www.furniworks-bizdistrik.com/ |
+| QuickDeliver | http://www.quickdeliver-bizdistrik.com/ |
+| TechMart | http://www.techmart-bizdistrik.com/ |
+| JNE | http://www.jne-bizdistrik.com/ |
+| J&T Cargo | http://www.jtcargo-bizdistrik.com/ |
+| Pos Logistik Indonesia | http://www.poslogistik-bizdistrik.com/ |
+
+Gunakan awalan **http://**. Alias disimpan dalam blok khusus pada file hosts Windows. Server menerima domain di port 80 dan alamat localhost di port 8081, dengan database simulasi yang sama. Tautan perusahaan di peta domain mengarah ke domain masing-masing. Website tetap mengikuti status online/offline perusahaan.
+
+Untuk menghapus alias, jalankan perintah "python electronics/local_domains.py --remove" dari PowerShell Administrator. Saat membagikan proyek, tiap pengguna menjalankan pengaturan domain di komputernya.
 
 ## Menggunakan aplikasi
 
@@ -32,19 +62,19 @@ Gerakan agen 3D memakai jalur yang mempertimbangkan meja, kursi, rak, dan area m
 
 Saat pemasok atau pengangkut di-offline-kan, agen di ruangannya berjalan ke pintu lalu menghilang. Saat perusahaan diaktifkan, agen masuk melalui pintu dan kembali ke tempat kerja. Ruangan yang dibuka dalam kondisi offline langsung kosong. Preferensi kurangi gerakan menampilkan perubahan secara langsung.
 
-Website pemasok dan pengangkut mengikuti tombol online/offline di distrik. Saat perusahaan ditutup, URL profil dan portalnya menampilkan halaman offline dengan desain perusahaan tersebut. Tab yang sudah terbuka memeriksa status setiap tiga detik dan memuat ulang ketika perusahaan ditutup atau diaktifkan kembali. Akses portal dibuka kembali setelah perusahaan online.
+Website pemasok dan pengangkut mengikuti status online/offline perusahaan. Profil publik tetap dapat dibaca ketika perusahaan ditutup, dengan pemberitahuan status. Pemilik tetap dapat login untuk membuka kembali operasionalnya. Tab memeriksa status setiap tiga detik dan memuat ulang ketika status berubah.
 
 - Buka **Perusahaan online / offline** di peta 3D, atau gunakan tombol di ruang pemasok dan pengangkut. Perusahaan offline keluar dari pemilihan PO baru. Pengemasan, keberangkatan, atau koreksi faktur yang masih membutuhkan perusahaan tersebut menunggu dibuka kembali. Barang yang sudah dalam perjalanan tetap diproses.
 - Klik judul perusahaan untuk membuka portal, lalu pilih **Jadwal & negosiasi**. Pada akses pertama, atur sandi minimal delapan karakter untuk perusahaan itu. Portal menyimpan jadwal negosiasi, jadwal pengiriman, dan riwayat lengkap di SQLite. Ringkasan status kiriman dan penawaran yang sedang divisualisasikan tersedia di simulasi. Reset membersihkan catatan skenario dan sesi akses, dengan sandi tetap berlaku.
 - **Control Tower** memuat lima output tiap RFQ, prakiraan tiga hari dan ROP dinamis, skor pemasok, event EPCIS, anomali, dan memori agen. Nama SAP, Oracle SCM, GPS/IoT dan PostgreSQL WMS menandai sumber aliran dalam simulasi. Objek EPCIS memakai pengenal lot lokal.
 
 - **Dunia** memakai **Otomatis · awal acak** untuk sesi baru. Server mengundi kondisi awal lalu menjalankan penjualan, restok, negosiasi, pengiriman, dan pembayaran dalam satu sesi. Pilihan kondisi khusus tersedia untuk uji ulang. Pemilihan kondisi diterapkan saat **Mulai ulang skenario**. Klik lantai atau gedung vendor untuk melihat aktivitasnya.
-- **Lobi dan toko** menampilkan antrean pelayanan, etalase Laptop, Monitor, dan Printer, harga termasuk PPN, serta stok yang tersedia. Transaksi yang kekurangan stok langsung ditutup dan tercatat di **Hasil terakhir**. Pembelian baru bisa diproses setelah barang diterima dan masuk stok jual.
+- **BIZ Store di lantai 1** menggabungkan lobi, booth Laptop Lenovo di tengah, Printer Epson di kanan atas, Monitor Lenovo di kanan bawah, dan kasir di kiri. Klik pengunjung untuk melihat model, tujuan kunjungan, dan posisinya. Penjual menjawab pertanyaan di booth, kasir memeriksa barang dan mencatat pembayaran, dan petugas penyiapan mengisi booth setelah gudang menerima unit layak jual. Setiap booth memuat tiga model dengan harga tetap termasuk PPN dan stok masing-masing.
 - **Laba perusahaan** menampilkan grafik pendapatan, laba kotor, dan saldo kas, serta rincian faktur vendor, penjualan, dan posisi pajak.
 - **Model agen** menampilkan metrik validasi dan pengujian serta model pilihan tiap agen.
 - **Pasokan & pengiriman** menampilkan stok tiap vendor, kapasitas tersedia, skor risiko setelah penawaran, serta jumlah, rute, tenggat, dan faktur per kiriman. Gunakan **+**, **−**, atau **Lihat semua** untuk mengatur peta 3D.
 - Klik lantai BIZ, gedung pemasok, atau terminal pengangkut untuk membuka **Profil**, **Aturan**, dan **Biaya logistik** perusahaan. Biaya logistik merangkum ongkir pada faktur terbuka dan dibayar. Kalkulator dapat membandingkan estimasi biaya tetap dan biaya per unit untuk sebuah kiriman.
-- Klik **nama perusahaan** di dalam gedung untuk langsung membuka profilnya. Setiap perusahaan punya desain sendiri, seperti [TechMart](http://127.0.0.1:8081/techmart/), [BIZ](http://127.0.0.1:8081/biz/), dan [J&T Cargo](http://127.0.0.1:8081/jt-cargo/). Dari profil, buka **Aturan** atau **Biaya logistik** untuk melihat data perusahaan, termasuk rute dan jarak simulasi yang memengaruhi ongkir.
+- Klik **nama perusahaan** di dalam gedung untuk membuka profil satu halaman dengan desain perusahaan tersebut. Tombol **Login** di header mengarahkan akun ke ruang kerjanya. Aturan operasional, biaya aktual, dan rute tersedia secara privat sesuai hak akun.
 
 Tombol **Mulai ulang skenario** mengembalikan stok, kas, riwayat, dan pencatatan pajak lokal ke kondisi awal skenario terpilih.
 
@@ -68,7 +98,7 @@ Modul keputusan ada di `agents/`, penyimpanan dan kontrol akses di `database/`, 
 
 Memori agen merekam keputusan dan fakta dari state transaksi yang sama. Gunakan `GET /api/memory` atau `GET /api/memory/<role>` untuk membacanya. Uji Python dapat dijalankan dengan `python -m unittest discover -s electronics/tests`, dan uji frontend dengan `node electronics/tests/check-3d-integration.cjs`.
 
-Browser meminta giliran berikutnya lewat API. Server Python menjalankan agen yang bertugas, menerapkan aturan bisnis, menyimpan kondisi ke SQLite, lalu mengirim hasil untuk ditampilkan di distrik 3D.
+Server menjalankan satu pengatur waktu bersama setiap 2 detik. Browser hanya membaca pembaruan; membuka banyak tab tidak menambah giliran. Server menjalankan agen, menerapkan aturan bisnis, dan menyimpan dunia beserta audit keputusan dalam satu transaksi SQLite. Dunia terus berjalan selama server hidup, meskipun browser ditutup.
 
 | Agen | Model utama | Peran |
 | --- | --- | --- |
@@ -83,6 +113,8 @@ Browser meminta giliran berikutnya lewat API. Server Python menjalankan agen yan
 Saat stok rendah atau kebutuhan mendatang diperkirakan melebihi persediaan, agen Stock mengajukan restok. Jika dana kurang, permintaan tetap tersimpan dan toko melayani penjualan dari stok yang tersedia. Dana pengadaan diisi kembali dari modal barang yang terjual dan 50% laba kotor positif. Saat kas bebas dan anggaran cukup untuk melanjutkan, Pengadaan memproses permintaan yang tertahan.
 
 Pengadaan membandingkan penawaran empat pemasok. Tiap pemasok mendapat hingga tiga putaran tawar balik dan dapat menawarkan sebagian dari kebutuhan. Sebelum persetujuan keuangan, fase penawaran ekspedisi memperlihatkan pilihan layanan tiga pengangkut dan menandai layanan terpilih. Pengalokasi memeriksa tenggat, stok, kapasitas, anggaran, dan target laba. Biaya yang dibandingkan meliputi barang, ongkir tetap/per unit, PPN simulasi, dan penalti biaya barang × skor risiko × 0,15.
+
+Menu **Pengadaan** di portal BIZ memperlihatkan perbandingan stok dan harga dasar vendor untuk sembilan model. Portal setiap pemasok memuat **Katalog & harga**, sementara estimasi ongkir kurir memakai model dan harga dasar yang dipilih. Harga dasar simulasi dicatat sebelum PPN dan ongkir. Sumber harga jual dan acuan biaya lokal ada di `store_catalog.py`.
 
 Stok dan kapasitas vendor disimpan di SQLite. Saat pesanan disetujui, stok dan kapasitasnya berkurang. Setiap 24 giliran kapasitas terisi kembali dan stok bertambah sampai batas simulasi. Rute memakai graf distrik dengan terminal pengangkut sebagai bagian perjalanan. Layanan ekspres memakai koridor selatan, dengan ongkir dan waktu tempuh yang berbeda dari layanan reguler. Hari simulasi mengikuti kedatangan, sedangkan giliran memajukan langkah kerja agen.
 
@@ -145,3 +177,80 @@ Untuk menjalankan tes tampilan 3D, gunakan Node.js dari folder yang sama.
 ```powershell
 node electronics/tests/check-3d-integration.cjs
 ```
+
+
+
+
+## Akun lantai BIZ dan perusahaan
+
+Notifikasi Direktur berupa badge jumlah usulan yang masih memerlukan keputusan/revisi, misalnya `5`. Melihat daftar tidak menghapus jumlah pengajuan. Jumlah mengikuti status aktual dan turun setelah keputusan tersimpan. Papan hanya dibuka lewat klik pengguna; tidak ada popup otomatis. Angka privat hanya dimuat melalui sesi Direktur.
+
+L1 Toko: `toko.biz`; L2 Gudang: `gudang.biz`; L3 Keuangan: `keuangan.biz`; L4 Pengadaan: `pengadaan.biz`; L5 Negosiasi: `negosiasi.biz`; L6 Direktur: `direktur.biz`. Interior 3D dapat dilihat umum. Tombol papan membuka login khusus lantai; akun lantai lain ditolak oleh server. Akun lama `admin.biz` dinonaktifkan, dengan audit dan identitas historis tetap tersimpan.
+
+Gunakan papan di lantai atau `/biz/floors/<floor>/` (seller, stock, finance, procurement, deal, director). Direktur juga tersedia di `/biz/direktur/`. Setiap lantai memiliki menu dan sesi sendiri. Hanya Direktur dapat memberi keputusan pengadaan; Pengadaan diisi otomatis oleh agen. Detail alokasi/rute hanya ada di Pengadaan. Direktur mendapat dokumen keputusan dan evaluasi agregat.
+
+Empat pemasok dan tiga ekspedisi masing-masing memakai satu akun perusahaan: `admin.cloudsoft`, `admin.furniworks`, `admin.quickdeliver`, `admin.techmart`, `admin.jne`, `admin.jt-cargo`, `admin.pos-logistik`. Akun/password/ID yang sudah ada dipertahankan. Akun tidak dapat membaca data, mengunci sesi, atau mengubah status perusahaan lain.
+
+Password awal baru tersedia di `data/akun-lokal.md`, wajib diganti saat login pertama. Password Direktur yang sudah diganti tetap berlaku. Dokumen lokal tidak mengikuti perubahan password dan tidak boleh diunggah. Sebelum migrasi dibuat backup `*.before-floor-accounts.bak`.
+
+Akun `simulator` hanya untuk Pengaturan simulasi (waktu, interval, giliran manual, reset), tanpa akses ke data privat bisnis. Membuka banyak tab tidak menambah giliran. `/api/world` mengirim keadaan visual, bukan persediaan numerik aktual. Data privat memakai `GET /api/companies/biz/floors/<floor>`; keputusan memakai POST `/api/companies/biz/procurement-plans`. Control Tower tersedia melalui Analitik Pengadaan; memori agen dibatasi menurut lantai.
+
+Pengujian antarmuka:
+
+```powershell
+node electronics/tests/check-3d-integration.cjs
+node electronics/tests/check-floor-workspace.cjs
+node electronics/tests/check-director-workspace.cjs
+node electronics/tests/check-procurement-approval.cjs
+```
+
+
+## Landing page dan login tunggal
+
+Setiap situs perusahaan hanya memiliki satu landing page publik dan satu tombol Login. Domain perusahaan hanya menerima akun perusahaan tersebut. Enam akun BIZ diarahkan ke lantai masing-masing; pemasok/ekspedisi menuju ruang kerja perusahaan sendiri. Akun simulator menggunakan kontrol simulasi pada distrik. Server menolak login, token, URL ruang kerja, serta API perusahaan lain, termasuk endpoint akses lama. Akun dan password lama dipertahankan.
+
+Ruang kerja portal tampil langsung sebagai dashboard dengan sidebar, ringkasan, tabel, dan warna perusahaan; tidak membuka modal kedua. Papan kerja dalam distrik 3D tetap berupa dialog. Keluar atau sesi berakhir membersihkan panel privat. Portal Pengadaan menyediakan menu **Katalog & harga** yang membandingkan harga jual BIZ dengan harga katalog empat pemasok; akun pemasok hanya menerima katalog perusahaannya sendiri.
+
+Profil BIZ dan empat pemasok menampilkan sembilan SKU aktif: tiga laptop Lenovo, tiga monitor Lenovo, dan tiga printer Epson, lengkap dengan merek, model, SKU, harga per unit, ketentuan PPN, dan detail produk. Harga BIZ mengikuti harga kasir; harga pemasok mengikuti penawaran katalog produk pada state aktif, bukan hasil negosiasi atau HPP. CPU/RAM/SSD belum ditetapkan per SKU sehingga tidak dikarang dalam profil. `product_catalogue.py` menjadi proyeksi data bersama dan `html_catalogue.py` merender kartu publik.
+
+Bangunan dekoratif dua cangkang atap hijau di belakang CloudSoft (sisi utara distrik) mengikuti referensi bentuk yang diberikan, tanpa teks, marker, hitbox interaktif, akun, atau API Pemerintah. Fitur pengawasan lama tetap dihapus.
+
+Halaman distrik tidak memiliki tombol Login umum. Setiap profil berisi hero, tentang perusahaan dan visi, produk/layanan, keunggulan, jejaring simulasi, FAQ, serta kontak. Tautan kembali ke distrik hanya ada satu di kanan header. Jejaring adalah hubungan dalam simulasi, bukan endorsement perusahaan nyata. Kontak lima perusahaan fiktif dapat diganti melalui `DEMO_CONTACTS` di `company_stories.py`; domain `.example` dan nomor bertanda `xx` adalah ilustrasi yang belum aktif. Ekspedisi menyediakan tautan kanal resmi. Formulir kebutuhan hanya menyusun draf lokal dan tidak mengirim atau menyimpan isinya ke server.
+
+Kontrol skenario, kecepatan (1× / 1,3× / 2×), jeda dan satu giliran tersedia pada kartu kanan di bawah desain 3D. Aktivitas terbaru berada pada kartu kiri; pada layar kecil keduanya ditumpuk. Kendali dunia tetap memerlukan akun simulator. Lebar viewport lantai toko sama dengan lantai lain, dan papan dibuka melalui pin di dalam ruangan.
+
+Uji tambahan login dan landing page: `node electronics/tests/check-unified-login.cjs` serta `python -m unittest discover -s electronics/tests -p test_landing_pages.py`. Model dan artefak training tidak diubah oleh pembaruan UI ini.
+
+
+## Keputusan Direktur: Ya / Tidak
+
+Detail usulan menempatkan kebutuhan, biaya, tenggat, kondisi terbaru, serta keterangan keputusan di atas dua tombol **Ya** dan **Tidak**. Rencana kedaluwarsa diganti otomatis oleh Agent Pengadaan melalui RFQ baru; tenggat lama dan audit tetap tersimpan. Pengganti memerlukan pemeriksaan Keuangan dan keputusan manusia baru. Keputusan Ya pada usulan yang masih layak menghasilkan satu PO melalui antrean aman; persetujuan lama tidak diwariskan ke pengganti. Penolakan tetap memakai jeda 18 giliran.
+
+Perubahan kondisi setelah keputusan tetap diperiksa sebelum PO. Pembaruan otomatis dicatat sebagai `auto_refresh` pada audit SQLite. Rencana lama dipisahkan ke riwayat; usulan pengganti ditampilkan beserta referensi RFQ dan tenggat sebelumnya.
+
+Klik booth Laptop, Monitor, atau Printer untuk melihat merek, model, foto, harga, dan status tersedia/habis setiap SKU. Klik ulang booth yang sedang terpilih tetap membuka detail. Data publik hanya memberi status ketersediaan; jumlah persediaan rinci tetap privat.
+
+Foto katalog sembilan SKU berasal dari Lenovo PSREF dan halaman resmi Epson Indonesia. Berkas WebP disimpan di `web/assets/products/`; pemetaan foto dan rujukan ada di `product_media.py`. Foto digunakan sebagai representasi keluarga model; konfigurasi CPU/RAM/SSD tidak disimpulkan dari foto.
+
+Password sementara sesuai perusahaan tercantum pada dokumen privat `data/akun-lokal.md` dan sudah diterapkan pada akun aktif. Seluruh akun BIZ memakai `biz12345`; akun simulator tetap memakai password sebelumnya.
+
+
+Label staf pada interior memakai nama peran, seperti **Agent Kasir**, **Agent Penjual**, dan **Agent Dispatch**. Klik label membuka dialog tugas divisi/perusahaan tersebut. Direktur tetap pengguna manusia. Daftar tugas bersumber dari `roomDuties` pada `web/room-jobs.js`; popup tidak menambah agen AI atau hak akses operasional.
+
+## Kalender, permintaan harian, dan empat metode prediksi
+
+Dunia baru menggunakan jam server: 10 menit simulasi per giliran, sehingga satu hari sekitar 4 menit 48 detik pada jeda normal 2 detik. BIZ Store melayani pukul 08.00–17.00. Hari tidak lagi bertambah karena antrean kosong atau melompat saat menerima PO. Pelanggan datang menurut jam/hari; antrean kedaluwarsa dan toko tutup dibedakan dari kekurangan stok. Status perusahaan offline tetap terpisah.
+
+Empat jenis algoritme aktif: Gradient Boosting Regressor (prakiraan permintaan), Logistic Regression terpisah (terlambat/rusak), KNN (respons tawaran), SVM (prioritas pemasok). Model utama klasifikasi lama dipilih dari empat jenis tersebut per agen berdasarkan validasi, tanpa kewajiban berbeda. Perhitungan kas, stok fisik, optimasi alokasi, dan keputusan Direktur tetap mengikuti batas bisnis. CatBoost SCMS dipertahankan sebagai benchmark historis; skenario kalender menggunakan jadwal sumber sebagai acuan dan Logistic Regression untuk skor risiko.
+
+Pelatihan baru: jalankan `.venv/Scripts/python.exe -m training.predictive` dari folder `electronics`, atau jalankan installer. CSV pembelian lama tetap melatih benchmark agen; SCMS tetap menjadi referensi profil/jadwal dan benchmark historis. Model prediktif baru memakai perilaku elektronik sintetis, dengan seed train/validasi/test berbeda dan outcome pengiriman/negosiasi yang dibangkitkan independen dari prediksi. Hasil ini bukan validasi dunia nyata. Berkas `data/predictive-metrics.json` menjelaskan sumber serta metrik, `data/synthetic-demand.csv` memuat data forecast sintetis, dan `data/predictive.joblib` menyimpan model.
+
+Dunia baru memiliki 28 hari riwayat sintetis awal per SKU (termasuk asumsi penjualan historis terpenuhi), diberi sumber `synthetic_bootstrap`; transaksi setelahnya diberi sumber `simulation`. Ini bukan transaksi perusahaan nyata. SQLite menyimpan `daily_demand` dan `demand_events`, terpisah menurut sesi. Data harian tersedia hanya pada ruang kerja Toko, Gudang dan Pengadaan; Direktur menerima ringkasan usulan. Riwayat lama dipertahankan, tanpa mengarang transaksi lama.
+
+Uji kalender dan prediksi: `python -m unittest discover -s electronics/tests -p test_calendar_predictions.py`. Fixture bisnis lama secara eksplisit memakai `calendar_enabled=False` untuk menjaga kontrak simpanan/putaran terdahulu; uji kalender baru menjalankan persetujuan sampai seluruh faktur dibayar tanpa lompatan waktu.
+
+### Membaca evaluasi model
+
+Halaman Model Agen memisahkan prediksi bisnis elektronik, benchmark peniruan aturan bisnis, dan eksperimen historis kesehatan. Latih/validasi/uji untuk klasifikasi memakai balanced accuracy yang sama; forecast memakai MAE dalam unit (lebih rendah lebih baik). Baseline klasifikasi selalu memilih kelas mayoritas dari data latih, bukan mengambil kelas mayoritas data uji. Nilai baseline bukan skor training. Celah latih–validasi adalah informasi pembanding, bukan vonis otomatis overfitting. Benchmark aturan 100% tidak membuktikan akurasi forecasting dunia nyata. Seed skenario berbeda tetap berasal dari kebijakan pembangkit yang sama.
+
+Untuk memperbarui laporan model tersimpan tanpa mengubah bobot, jalankan `.venv/Scripts/python.exe -m training.evaluation` dari folder `electronics`. Perintah menolak laporan sumber pembelian yang checksum-nya berubah. Pelatihan berikutnya juga menyimpan skor training dan baseline secara langsung.

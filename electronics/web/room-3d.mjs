@@ -1,5 +1,6 @@
+import {applyDaylight} from './daylight.mjs';
 import * as THREE from './three/three.module.min.js';
-import {buildRoomStage,roomSeats,showroomPositions,showroomProducts} from './room-stage.mjs';
+import {buildRoomStage,roomSeats,showroomPositions,showroomProducts,showroomCategory,sellerBooths,sellerRoomSize} from './room-stage.mjs';
 
 import {studio} from './studio.mjs';
 import {createCharacter} from './character-3d.mjs';
@@ -11,11 +12,12 @@ export const roomWalkClearance=.2;
 const inside=(point,box)=>point[0]>box.minX&&point[0]<box.maxX&&point[1]>box.minZ&&point[1]<box.maxZ;
 const padded=box=>({...box,minX:box.minX-roomWalkClearance,maxX:box.maxX+roomWalkClearance,
   minZ:box.minZ-roomWalkClearance,maxZ:box.maxZ+roomWalkClearance});
-const inRoom=point=>point[0]>=.22&&point[0]<=10.78&&point[1]>=.22&&point[1]<=8.18;
+const standardBounds = {maxX:10.78,maxZ:8.18};
+const inRoom=(point,bounds)=>point[0]>=.22&&point[0]<=bounds.maxX&&point[1]>=.22&&point[1]<=bounds.maxZ;
 
-export function resolveRoomPoint(point,obstacles){
+export function resolveRoomPoint(point,obstacles,bounds=standardBounds){
   const blockers=obstacles.filter(box=>box.kind!=='chair'||!inside(point,box)).map(padded);
-  const blocked=candidate=>!inRoom(candidate)||blockers.some(box=>inside(candidate,box));
+  const blocked=candidate=>!inRoom(candidate,bounds)||blockers.some(box=>inside(candidate,box));
   if(!blocked(point))return point.slice();
   const candidates=[];
   for(const box of blockers){
@@ -23,7 +25,7 @@ export function resolveRoomPoint(point,obstacles){
       [point[0],box.minZ-.02],[point[0],box.maxZ+.02]);
     for(const x of [box.minX-.02,box.maxX+.02])for(const z of [box.minZ-.02,box.maxZ+.02])candidates.push([x,z]);
   }
-  candidates.push([Math.min(10.78,Math.max(.22,point[0])),Math.min(8.18,Math.max(.22,point[1]))]);
+  candidates.push([Math.min(bounds.maxX,Math.max(.22,point[0])),Math.min(bounds.maxZ,Math.max(.22,point[1]))]);
   return candidates.filter(candidate=>!blocked(candidate)).sort((a,b)=>
     Math.hypot(a[0]-point[0],a[1]-point[1])-Math.hypot(b[0]-point[0],b[1]-point[1]))[0]??null;
 }
@@ -46,15 +48,15 @@ export function roomSegmentClear(from,to,obstacles){
   return true;
 }
 
-export function planRoomPresence(from,to,now,delay=0,obstacles=[]){
-  const start=resolveRoomPoint(from,obstacles),goal=resolveRoomPoint(to,obstacles);
+export function planRoomPresence(from,to,now,delay=0,obstacles=[],bounds=standardBounds){
+  const start=resolveRoomPoint(from,obstacles,bounds),goal=resolveRoomPoint(to,obstacles,bounds);
   if(!start||!goal)return null;
   // A seated worker may stand up from their own chair or dock at their workstation.
   const blockers=obstacles.filter(box=>box.kind!=='chair'||(!inside(start,box)&&!inside(goal,box))).map(padded);
   const nodes=[start,goal];
   for(const box of blockers)for(const x of [box.minX-.02,box.maxX+.02])for(const z of [box.minZ-.02,box.maxZ+.02]){
     const point=[x,z];
-    if(inRoom(point)&&!blockers.some(other=>inside(point,other)))nodes.push(point);
+    if(inRoom(point,bounds)&&!blockers.some(other=>inside(point,other)))nodes.push(point);
   }
   const distance=nodes.map(()=>Infinity),previous=nodes.map(()=>-1),visited=new Set();
   distance[0]=0;
@@ -80,7 +82,7 @@ export function planRoomPresence(from,to,now,delay=0,obstacles=[]){
 }
 
 export function sampleRoomPresence(motion, now, reducedMotion=false) {
-  const distance=reducedMotion?motion.total:Math.max(0,now-motion.started)*.0035;
+  const distance=reducedMotion?motion.total:Math.max(0,now-motion.started)*(motion.speed??.0035);
   if(distance>=motion.total)return {position:motion.points.at(-1),done:true,moving:false};
   let remaining=distance;
   for(let index=0;index<motion.lengths.length;index++){
@@ -96,6 +98,39 @@ export function sampleRoomPresence(motion, now, reducedMotion=false) {
   return {position:motion.points.at(-1),done:true,moving:false};
 }
 
+export function frameRoomCamera(camera,role){
+  const store=role==='seller';
+  const {width,depth}=store?sellerRoomSize:{width:11,depth:8};
+  const x=width/2,z=depth/2;
+  const scale=store?1.73:1;
+  camera.left=-9.4*scale;
+  camera.right=9.4*scale;
+  camera.top=5.5*scale;
+  camera.bottom=-5.5*scale;
+  camera.position.set(x+10,11.8,z+12);
+  camera.lookAt(x,.93,z);
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld();
+}
+
+export function roomAgentLabelPoint(actor,camera,seated=false,target=new THREE.Vector3()){
+  // Anchor UI to the character's location, not the animated head/breathing rig.
+  actor.root.getWorldPosition(target);
+  target.y+=seated?1.49:1.72;
+  return target.project(camera);
+}
+
+export function pickShowroomBooth(camera,stage,pointer){
+  if(!stage?.userData.boothTargets?.length)return null;
+  const ray=new THREE.Raycaster();
+  ray.setFromCamera(pointer,camera);
+  const hit=ray.intersectObjects(stage.userData.boothTargets,true)[0];
+  for(let item=hit?.object;item&&item!==stage;item=item.parent){
+    if(item.userData.boothCategory)return item.userData.boothCategory;
+  }
+  return null;
+}
+
 export async function createRoom3D() {
   const assets=await loadPolyAssets(['laptop','monitor','printer','sofa']);
   const renderer = new THREE.WebGLRenderer({antialias:true,alpha:false});
@@ -107,14 +142,39 @@ export async function createRoom3D() {
   scene.background=new THREE.Color('#daeae9');
   studio(renderer,scene);
   const camera=new THREE.OrthographicCamera(-9.4,9.4,5.5,-5.5,.1,80);
-  camera.position.set(15.5,11.8,16);
-  camera.lookAt(5.5,.93,4);
-  camera.updateMatrixWorld();
+  frameRoomCamera(camera);
   const lowMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
   const actors=new Map();
   const point=new THREE.Vector3();
   let stage, stageKey, roomIdentity, mount, frame=0, wasOffline;
-  const workModes={type:'type',scan:'inspect',stamp:'type',talk:'present',mail:'carry',walk:'walk',carry:'carry'};
+  let selectBooth, openPlan;
+  function pointerInRoom(event){
+    const bounds=renderer.domElement.getBoundingClientRect();
+    if(!bounds.width||!bounds.height)return null;
+    return new THREE.Vector2(
+      2*(event.clientX-bounds.left)/bounds.width-1,
+      1-2*(event.clientY-bounds.top)/bounds.height,
+    );
+  }
+  function planAtPointer(pointer){
+    if(!pointer||!openPlan||!stage?.userData.planBoard)return false;
+    const ray=new THREE.Raycaster();
+    ray.setFromCamera(pointer,camera);
+    return ray.intersectObject(stage.userData.planBoard).length>0;
+  }
+  renderer.domElement.addEventListener('click',event=>{
+    const pointer=pointerInRoom(event);
+    if(planAtPointer(pointer)){openPlan();return;}
+    const booth=selectBooth&&pointer?pickShowroomBooth(camera,stage,pointer):null;
+    if(booth)selectBooth(booth);
+  });
+  renderer.domElement.addEventListener('pointermove',event=>{
+    const pointer=pointerInRoom(event);
+    const interactive=planAtPointer(pointer)||(selectBooth&&pointer&&pickShowroomBooth(camera,stage,pointer));
+    renderer.domElement.style.cursor=interactive?'pointer':'';
+  });
+  renderer.domElement.addEventListener('pointerleave',()=>{renderer.domElement.style.cursor='';});
+  const workModes={type:'type',scan:'inspect',inspect:'inspect',read:'inspect',stamp:'type',talk:'present',mail:'carry',walk:'walk',carry:'carry'};
   const workProps={scan:'paper',mail:'paper',carry:'box'};
 
   function turn(facing,targetX,targetZ,currentX,currentZ){
@@ -136,17 +196,19 @@ export async function createRoom3D() {
         actor.animate(pose.moving?'walk':'idle',time/1000,{reducedMotion:lowMotion.matches,seated:false});
         if(person.pin){
           person.pin.hidden=!root.visible;
-          actor.head.getWorldPosition(point);
-          point.y+=.31;point.project(camera);
-          person.pin.style.left=50+50*point.x+'%';
-          person.pin.style.top=50-50*point.y+'%';
+          if(!person.pin.matches(':hover,:focus-visible')){
+            roomAgentLabelPoint(actor,camera,false,point);
+            person.pin.style.left=50+50*point.x+'%';
+            person.pin.style.top=50-50*point.y+'%';
+          }
         }
         if(!pose.done)continue;
         state.presence=null;
         state.fromX=root.position.x;
         state.fromY=root.position.z;
         state.started=time;
-        state.route=planRoomPresence([state.fromX,state.fromY],[state.toX,state.toY],time,0,stage.userData.walkObstacles);
+        state.route=planRoomPresence([state.fromX,state.fromY],[state.toX,state.toY],time,0,
+          stage.userData.walkObstacles,stage.userData.walkBounds);
         state.travel=(state.route?.total??0)/3.5;
       }
       if(state.offline){
@@ -168,12 +230,10 @@ export async function createRoom3D() {
       const mode=moving?'walk':seated?(person.offline?'sit':deskMode):
         working?(workModes[job.kind]??(arrival?'wave':'idle')):'idle';
       actor.animate(mode,time/1000,{
-        reducedMotion:lowMotion.matches,seated,prop:working&&!seated?workProps[job.kind]:undefined,
+        reducedMotion:lowMotion.matches,seated,prop:working&&!seated?(job.prop??workProps[job.kind]):undefined,
       });
-      if(person.pin){
-        actor.head.getWorldPosition(point);
-        point.y+=.31;
-        point.project(camera);
+      if(person.pin&&!person.pin.matches(':hover,:focus-visible')){
+        roomAgentLabelPoint(actor,camera,seated,point);
         person.pin.style.left=50+50*point.x+'%';
         person.pin.style.top=50-50*point.y+'%';
       }
@@ -182,12 +242,44 @@ export async function createRoom3D() {
     frame=requestAnimationFrame(draw);
   }
 
-  function labelProducts(node,role,products){
+  function labelProducts(node,role,products,selectedBooth){
+    if(role==='seller'){
+      if(node.firstElementChild?.dataset.boothLabel!==sellerBooths[0].category){
+        node.replaceChildren(...sellerBooths.map(({category,color})=>{
+          const label=document.createElement('button');
+          label.type='button';
+          label.className='room-product-label booth-select';
+          label.dataset.boothLabel=category;
+          label.style.setProperty('--booth-color',color);
+          const name=document.createElement('strong');
+          name.textContent='Booth '+category;
+          const stock=document.createElement('span');
+          label.append(name,stock);
+          // Labels use the stable room container's delegated click handler.
+          // They must keep working when a frame replaces actors or callbacks.
+          label.setAttribute('aria-label','Lihat produk booth '+category);
+          label.title='Klik untuk melihat merek, model, harga, dan ketersediaan';
+          return label;
+        }));
+      }
+      for(const [index,{category,x,z}] of sellerBooths.entries()){
+        const label=node.children[index];
+        const variants=products.filter(product=>showroomCategory(product)===category);
+        const available=variants.filter(product=>product.units>0).length;
+        label.lastElementChild.textContent=available+' dari '+variants.length+' tersedia';
+        label.setAttribute('aria-pressed',String(category===selectedBooth));
+        label.classList.toggle('sold-out',available===0);
+        point.set(x,2.52,z-.52).project(camera);
+        label.style.left=50+50*point.x+'%';
+        label.style.top=50-50*point.y+'%';
+      }
+      return;
+    }
     const positions=showroomPositions[role]??[];
     const heights=[1.45,1.78,1.43];
     node.replaceChildren(...positions.map(([x,z],index)=>{
       const name=showroomProducts[index];
-      const stock=products.find(product=>product.name===name)?.units??0;
+      const stock=products.some(product=>showroomCategory(product)===name&&product.units>0);
       const label=document.createElement('span');
       label.className='room-product-label'+(stock>0?'':' sold-out');
       label.textContent=stock>0?name:name+' · Habis';
@@ -206,7 +298,11 @@ export async function createRoom3D() {
     actors.clear();
   }
 
-  function update(node,productLabels,key,room,role,people,activityKey,replay=false,products=[],uniform=room.color){
+  function update(node,productLabels,key,room,role,people,activityKey,replay=false,products=[],uniform=room.color,
+    {selectedBooth,onSelectBooth,planButton,onOpenPlan,calendar}={}){
+    applyDaylight(scene,calendar);
+    selectBooth=role==='seller'?onSelectBooth:undefined;
+    openPlan=['seller','stock','finance','procurement','deal','director'].includes(role)?onOpenPlan:undefined;
     if(roomIdentity!==key){
       clearActors();
       roomIdentity=key;
@@ -223,16 +319,31 @@ export async function createRoom3D() {
           if(item.geometry)stageResources.add(item.geometry);
           if(item.isInstancedMesh)item.dispose();
           for(const material of Array.isArray(item.material)?item.material:[item.material]){
-            if(material)stageResources.add(material);
+            if(material){
+              if(material.map)stageResources.add(material.map);
+              stageResources.add(material);
+            }
           }
         });
         stageResources.forEach(resource=>resource.dispose());
       }
       stage=buildRoomStage(THREE,scene,room,role,assets);
       stageKey=room;
+      frameRoomCamera(camera,role);
+      stage.updateMatrixWorld(true);
     }
+    if(planButton&&stage.userData.planBoard){
+      stage.userData.planBoard.getWorldPosition(point);
+      point.y+=.55;
+      point.project(camera);
+      planButton.style.left=50+50*point.x+'%';
+      planButton.style.top=50-50*point.y+'%';
+    }
+    const entrance=stage.userData.entrance??roomEntrance;
+    const {walkObstacles,walkBounds}=stage.userData;
     stage.userData.setStock(products);
-    labelProducts(productLabels,role,products);
+    stage.userData.selectBooth?.(selectedBooth);
+    labelProducts(productLabels,role,products,selectedBooth);
     if(mount!==node||renderer.domElement.parentElement!==node){
       mount=node;
       node.replaceChildren(renderer.domElement);
@@ -252,8 +363,8 @@ export async function createRoom3D() {
         continue;
       }
       const customer=person.id.startsWith('customer-');
-      const state=existing??{actor:createCharacter({role:customer?'customer':role,variant:person.variant??index,
-        gender:person.gender,jacket:customer?undefined:uniform,briefcase:false})};
+      const state=existing??{actor:createCharacter({role:customer?'customer':person.role??role,variant:person.variant??index,
+        gender:person.gender,jacket:customer?undefined:person.uniform??uniform,briefcase:false})};
       const {root}=state.actor;
       if(!existing){
         root.scale.setScalar(.72);
@@ -261,21 +372,26 @@ export async function createRoom3D() {
       }
       const job=person.jobMotion??{kind:'idle',label:''};
       const seat=!job.to&&job.kind!=='carry'&&job.kind!=='walk'?roomSeats[role]?.[person.id]:null;
-      const target=resolveRoomPoint(job.to??[seat?.x??person.x,seat?.z??person.y],stage.userData.walkObstacles);
+      const target=resolveRoomPoint(job.to??[seat?.x??person.x,seat?.z??person.y],walkObstacles,walkBounds);
       if(!target)continue;
       const [toX,toY]=target;
       if(!existing||state.activity!==activityKey||state.toX!==toX||state.toY!==toY||state.job.kind!==job.kind||replay){
         const enter=(!existing||replay)&&(person.enters||person.called);
-        const fromX=enter?roomEntrance[0]:existing?root.position.x:toX;
-        const fromY=enter?roomEntrance[1]:existing?root.position.z:toY;
-        const route=planRoomPresence([fromX,fromY],[toX,toY],performance.now(),0,stage.userData.walkObstacles);
+        const restockStart=role==='seller'&&job.kind==='carry'&&(!existing||replay);
+        const initial=job.from&&(!existing||replay)?job.from:null;
+        const fromX=enter?entrance[0]:initial?.[0]??(restockStart?person.x:existing?root.position.x:toX);
+        const fromY=enter?entrance[1]:initial?.[1]??(restockStart?person.y:existing?root.position.z:toY);
+        const route=planRoomPresence([fromX,fromY],[toX,toY],performance.now(),0,walkObstacles,walkBounds);
+        const speed=role==='seller'?6.1:3.5;
+        if(route)route.speed=speed/1000;
         Object.assign(state,{fromX,fromY,toX,toY,started:performance.now(),activity:activityKey,seat,
-          route,travel:(route?.total??0)/3.5,facing:seat?.facing??turn(.65,toX,toY,fromX,fromY),job});
+          route,travel:(route?.total??0)/speed,facing:seat?.facing??job.facing??turn(.65,toX,toY,fromX,fromY),job});
       }
       if((existing&&state.offline!==offline)||(!existing&&wasOffline===true&&!offline)){
-        const start=existing&&root.visible?[root.position.x,root.position.z]:roomEntrance;
-        const destination=offline?roomEntrance:[toX,toY];
-        state.presence=planRoomPresence(start,destination,performance.now(),index*180,stage.userData.walkObstacles);
+        const start=existing&&root.visible?[root.position.x,root.position.z]:entrance;
+        const destination=offline?entrance:[toX,toY];
+        state.presence=planRoomPresence(start,destination,performance.now(),index*180,walkObstacles,walkBounds);
+        if(state.presence)state.presence.speed=.0045;
         root.position.set(start[0],0,start[1]);
         root.visible=true;
       }

@@ -14,7 +14,7 @@ function renderTower(){
   const snapshot=towerSnapshot;
   if(!snapshot)return;
   const selector=$('tower-cycle'),selected=selector.value;
-  selector.innerHTML=snapshot.cycles.map(cycle=>'<option value="'+esc(cycle.cycle)+'">'+esc(cycle.cycle+' · '+(cycle.purchase_plan.product??'Pengadaan'))+'</option>').join('');
+  selector.innerHTML=snapshot.cycles.map(cycle=>'<option value="'+esc(cycle.cycle)+'">'+esc(cycle.cycle+' · '+(productLabel(cycle.purchase_plan.product)??'Pengadaan'))+'</option>').join('');
   if(snapshot.cycles.some(cycle=>cycle.cycle===selected))selector.value=selected;
   const cycle=snapshot.cycles.find(x=>x.cycle===selector.value)??snapshot.cycles[0];
   if(cycle){
@@ -27,7 +27,7 @@ function renderTower(){
         cycle.supplier_allocation.lots.map(lot=>[lot.vendor,lot.units+' unit',lot.carrier??'—']))+
       towerCard('Riwayat negosiasi',line('Catatan tawar-menawar',cycle.negotiation_history.rounds_count)+
         line('Perbandingan ekspedisi',cycle.negotiation_history.carrier_quote_count)+
-        '<p><a href="/biz/#negosiasi">Buka rincian dengan kata sandi BIZ</a></p>')+
+        '<p><a href="' + esc(models.company_policy?.sites?.[bizCompanyName]??'/biz/') + '#negosiasi">Buka rincian dengan kata sandi BIZ</a></p>')+
       tableRows('Jadwal pengiriman · GPS/IoT simulasi',['Vendor','Berangkat','ETA','Tenggat','Perjalanan','Pelacakan'],
         cycle.delivery_schedule.lots.map(lot=>[lot.vendor,'Hari '+lot.dispatch_day,'Hari '+lot.eta_day,
           'Hari '+lot.deadline_day,lot.delivery_route.join(' → '),lot.gps_iot_status]))+
@@ -38,7 +38,7 @@ function renderTower(){
           'Ditahan untuk koreksi':end.invoice_status==='paid'?'Lunas':'Menunggu'));
   }else $('tower-outputs').innerHTML=towerCard('Rencana pembelian','<p>Jalankan simulasi sampai agen Pengadaan mengirim permintaan penawaran.</p>');
   $('tower-forecast').innerHTML=tableRows('Prakiraan permintaan dan titik pesan',['Produk','EWMA per hari','Prakiraan 3 hari','Safety stock','ROP'],
-    snapshot.forecast.map(p=>[p.product,amount(p.daily_ewma),amount(p.forecast_3_days),p.safety_stock,p.dynamic_rop]))+
+    snapshot.forecast.map(p=>[productLabel(p.product),amount(p.daily_ewma),amount(p.forecast_3_days),p.safety_stock,p.dynamic_rop]))+
     tableRows('Bayesian Vendor Scorecard',['Pemasok','Pengiriman','OTD','Defect Rate','Risiko posterior','Grade'],
       snapshot.scorecards.map(s=>[s.vendor,s.shipments,s.otd==null?'—':percent(s.otd),
         s.defect_rate==null?'—':percent(s.defect_rate),percent(s.posterior_risk),s.grade??'—']));

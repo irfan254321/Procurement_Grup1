@@ -44,3 +44,8 @@ node electronics/tests/check-3d-integration.cjs
 ```
 
 Panduan penggunaan, dataset, pelatihan ulang, dan kredit aset tersedia di [panduan lengkap electronics](electronics/README.md).
+
+
+## Ruang kerja per lantai dan perusahaan
+
+BIZ memakai enam akun lantai terpisah; tiap pemasok/ekspedisi memakai satu akun perusahaan. Data privat hanya dibuka oleh akun pemilik, termasuk melalui API. Password awal tersedia lokal di `electronics/data/akun-lokal.md`; password Direktur serta perusahaan yang sudah ada dipertahankan. Lihat [panduan akun dan penggunaan](electronics/README.md#akun-lantai-biz-dan-perusahaan).

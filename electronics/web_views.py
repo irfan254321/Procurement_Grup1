@@ -6,6 +6,7 @@ from string import Template
 from carrier_profiles import CARRIER_PROFILES
 from paths import WEB
 from supplier_profiles import SUPPLIER_PROFILES
+from product_media import PRODUCT_MEDIA, photo
 
 
 COMPANY_NAMES = {
@@ -22,18 +23,20 @@ COMPANY_PAGES = {f"/{slug}/": name for slug, name in COMPANY_NAMES.items()}
 COMPANY_PROFILES = {**SUPPLIER_PROFILES, **CARRIER_PROFILES}
 
 SCRIPTS = (
-    "app.js", "format.js", "finance.js", "scenes.js", "interiors.js", "room-jobs.js",
+    "daylight.mjs", "app.js", "format.js", "finance.js", "scenes.js", "interiors.js", "room-jobs.js",
     "company-dashboard.js", "biz-profile.js", "company-profile.js", "control-tower.js",
     "company-negotiations.js", "company-status.js", "room-3d.mjs", "room-stage.mjs", "district-3d.mjs",
     "district-scenery.mjs", "studio.mjs", "poly-assets.mjs", "character-3d.mjs",
     "character-studio.mjs", "three/OrbitControls.js", "three/three.module.min.js",
     "three/three.core.min.js", "three/GLTFLoader.js", "three/BufferGeometryUtils.js",
     "three/SkeletonUtils.js",
+    "procurement-plans.js", "floor-workspace.js", "director-workspace.js", "workspace-portal.js", "unified-login.js", "landing.js",
 )
 STYLES = (
     "character-studio.css", "biz-profile.css", "biz-finance.css", "company-profile.css",
     "company-operations.css", "supplier-profiles.css", "carrier-profiles.css", "style.css",
-    "scenes.css",
+    "scenes.css", "director.css",
+    "procurement-plans.css", "workspace.css", "unified-login.css", "landing.css", "workspace-portal.css",
 )
 PROFILE_IMAGES = (
     "biz-warehouse", "profile-furniworks", "profile-techmart",
@@ -42,11 +45,16 @@ PROFILE_IMAGES = (
 MODEL_ASSETS = ("laptop", "monitor", "printer", "office", "sofa", "truck")
 ASSETS = {
     "/": ("index.html", "text/html"),
+    "/district/": ("index.html", "text/html"),
+    "/biz/direktur/": ("director.html", "text/html"),
+    **{f"/companies/{slug}/workspace/": ("director.html", "text/html") for slug in COMPANY_NAMES if slug!='biz'},
+    **{f"/biz/floors/{floor}/": ("director.html", "text/html") for floor in ("seller","stock","finance","procurement","deal","director")},
     "/character-studio": ("character-studio.html", "text/html"),
     "/character-studio/": ("character-studio.html", "text/html"),
     **{f"/{name}": (name, "text/css") for name in STYLES},
     **{f"/{name}": (name, "text/javascript") for name in SCRIPTS},
     **{f"/assets/{name}.webp": (f"assets/{name}.webp", "image/webp") for name in PROFILE_IMAGES},
+    **{f"/assets/products/{name}.webp": (f"assets/products/{name}.webp", "image/webp") for name,_,_ in PRODUCT_MEDIA.values()},
     **{f"/assets/{name}.glb": (f"assets/{name}.glb", "model/gltf-binary") for name in MODEL_ASSETS},
 }
 
@@ -56,144 +64,30 @@ PRIVATE_WORLD_FIELDS = {
 }
 PRIVATE_PURCHASE_FIELDS = {"free_cash", "available", "fund", "profit", "profit_per_unit", "revenue"}
 CASE_FIELDS = ("product", "quantity", "offers", "orders", "restock", "planned_quantity", "deadline_days")
-SELLER_CASE_FIELDS = ("id", "buy", "budget", "restocked")
+SELLER_CASE_FIELDS = ("id", "buy", "budget", "restocked", "visit_intent")
 FINANCE_DETAIL = "Rincian keuangan tersedia di portal BIZ."
 NEGOTIATION_DETAIL = "Rincian tersimpan di riwayat negosiasi pada portal perusahaan."
 
 
-OFFLINE_COPY = {
-    "cloudsoft": (
-        "CS", "Layanan pasokan sedang ditutup.",
-        "Akses katalog dan penawaran CloudSoft ditangguhkan selama perusahaan berstatus offline.",
-        "Pemasok perangkat elektronik",
-    ),
-    "furniworks": (
-        "FW", "Layanan kami tutup sementara.",
-        "FurniWorks sedang offline. Katalog dan permintaan pasokan tersedia kembali setelah perusahaan dibuka.",
-        "Pengadaan untuk ruang kerja",
-    ),
-    "quickdeliver": (
-        "QD", "Pemenuhan pesanan sedang dijeda.",
-        "QuickDeliver sedang offline. Permintaan penawaran dan persiapan pesanan baru ditangguhkan.",
-        "Pusat pemenuhan elektronik",
-    ),
-    "techmart": (
-        "TM", "Portal pemasok belum tersedia.",
-        "TechMart sedang offline. Akses katalog, harga, dan penawaran dibuka kembali setelah perusahaan aktif.",
-        "Distribusi perangkat elektronik",
-    ),
-    "jne": (
-        "JNE", "Layanan pengiriman sedang ditutup.",
-        "JNE sedang offline di BIZ District. Penawaran pengiriman dan permintaan penjemputan baru ditangguhkan.",
-        "Informasi layanan pengiriman",
-    ),
-    "jt-cargo": (
-        "J&T", "Terminal belum menerima permintaan.",
-        "J&T Cargo sedang offline di BIZ District. Penawaran kargo dan permintaan penjemputan baru ditangguhkan.",
-        "Informasi layanan kargo",
-    ),
-    "pos-logistik": (
-        "POS", "Layanan logistik ditutup sementara.",
-        "Pos Logistik Indonesia sedang offline di BIZ District. Portal operasional dan penawaran baru dibuka kembali setelah perusahaan aktif.",
-        "Informasi layanan logistik",
-    ),
-}
+def company_profile(slug, *, online=True, products=None):
+    from landing_pages import landing_page
+    online = online or slug == 'biz'
+    return landing_page(slug, COMPANY_NAMES[slug], COMPANY_PROFILES.get(slug,{}), online, WEB, COMPANY_NAMES, products)
 
 
-def _offline_content(slug):
-    mark, title, description, label = OFFLINE_COPY[slug]
-    services = ("Katalog produk", "Permintaan penawaran", "Portal operasional")
-    if slug in CARRIER_PROFILES:
-        services = ("Penawaran pengiriman", "Permintaan penjemputan", "Portal operasional")
-    rows = "".join(
-        f'<li><span>{escape(service)}</span><span class="offline-service-state">'
-        '<i aria-hidden="true"></i>Ditangguhkan</span></li>'
-        for service in services
-    )
-    return f"""
-<section class="company-offline-layout profile-shell" aria-labelledby="offline-title">
-  <div class="offline-section-label">
-    <span>Pusat layanan</span><span aria-hidden="true">/</span><span>Ketersediaan perusahaan</span>
-  </div>
-  <div class="offline-main">
-    <div class="offline-copy">
-      <p class="offline-badge"><span aria-hidden="true"></span>Perusahaan offline</p>
-      <h1 id="offline-title">{escape(title)}</h1>
-      <p class="offline-description">{escape(description)}</p>
-      <div class="offline-actions">
-        <button class="profile-button offline-check" id="company-status-check" type="button">Periksa status<span aria-hidden="true">↻</span></button>
-        <a class="offline-back" href="/">Kembali ke distrik<span aria-hidden="true">↗</span></a>
-      </div>
-      <p class="offline-live" id="company-status-message" role="status" aria-live="polite">Status diperiksa otomatis. Halaman akan terbuka kembali saat perusahaan aktif.</p>
-      <div class="offline-cover" aria-hidden="true"></div>
-    </div>
-    <aside class="offline-service-card" aria-label="Status layanan {escape(COMPANY_NAMES[slug])}">
-      <div class="offline-card-brand">
-        <span class="offline-monogram" aria-hidden="true">{escape(mark)}</span>
-        <div><strong>{escape(COMPANY_NAMES[slug])}</strong><span>{escape(label)}</span></div>
-      </div>
-      <div class="offline-card-heading"><h2>Status layanan</h2><span class="offline-paused">Ditutup</span></div>
-      <ul class="offline-services">{rows}</ul>
-      <dl class="offline-reopening">
-        <div><dt>Pembukaan kembali</dt><dd>Belum ditetapkan</dd></div>
-        <div><dt>Pembaruan status</dt><dd>Otomatis</dd></div>
-      </dl>
-      <p class="offline-verified" id="company-status-time">Menunggu konfirmasi status terkini</p>
-    </aside>
-  </div>
-  <div class="offline-notice">
-    <span class="offline-notice-icon" aria-hidden="true">i</span>
-    <div><h2>Ingin melanjutkan pengadaan?</h2>
-      <p>Aktifkan kembali perusahaan melalui panel perusahaan di BIZ District. Status website akan diperbarui secara otomatis.</p></div>
-    <a href="/">Buka distrik<span aria-hidden="true">→</span></a>
-  </div>
-</section>"""
-
-
-def company_profile(slug, *, online=True):
-    name = escape(COMPANY_NAMES[slug])
-    operations = Template((WEB / "company-operations.html").read_text(encoding="utf-8")).substitute(name=name)
-    if slug == "biz":
-        finance = (WEB / "biz-finance.html").read_text(encoding="utf-8")
-        operations = operations.replace("<!-- biz-finance -->", finance)
-        profile = (WEB / "biz-profile.html").read_text(encoding="utf-8")
-        return profile.replace("<!-- company-operations -->", operations)
-
-    operations = operations.replace("<!-- biz-finance -->", "")
-    profile = COMPANY_PROFILES[slug]
-    group = "supplier" if slug in SUPPLIER_PROFILES else "carrier"
-    font_query = profile.get("font_query")
-    font_link = ""
-    if font_query and online:
-        font_link = f'<link rel="stylesheet" href="https://fonts.googleapis.com/css2?{escape(font_query)}">'
-    template = (WEB / "company-profile.html").read_text(encoding="utf-8")
-    if not online:
-        template = template.replace('<link rel="preconnect" href="https://fonts.googleapis.com">', "")
-        template = template.replace('<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>', "")
-    navigation = """<nav class="profile-nav" aria-label="Halaman perusahaan">
-        <a href="#profil" data-company-view aria-current="page">Profil</a>
-        <a href="#aturan" data-company-view>Aturan</a>
-        <a href="#biaya-logistik" data-company-view>Biaya logistik</a>
-        <a href="#negosiasi" data-company-view>Jadwal &amp; negosiasi</a>
-      </nav>"""
-    scripts = """<script defer src="/format.js"></script>
-  <script defer src="/company-dashboard.js"></script>
-  <script defer src="/company-negotiations.js"></script>
-  <script defer src="/company-profile.js"></script>"""
-    return Template(template).substitute(
-        slug=slug,
-        page_title=name + (" | BIZ District" if online else " | Offline"),
-        offline="false" if online else "true",
-        navigation=navigation if online else "",
-        scripts=scripts if online else "",
-        footer_link='<a href="#ringkasan">Ringkasan operasional</a>' if online else '<a href="/">Kembali ke BIZ District</a>',
-        name=name,
-        description=escape(profile["description"]),
-        font_link=font_link,
-        stylesheet=f"/{group}-profiles.css",
-        content=profile["body"] if online else _offline_content(slug),
-        operations=operations if online else "",
-    )
+def company_site(slug, *, online=True, named_domain=False, products=None):
+    page = company_profile(slug, online=online, products=products)
+    if named_domain:
+        from local_domains import TOWER_DOMAIN, COMPANY_DOMAINS
+        page = page.replace('href="/"', f'href="http://{TOWER_DOMAIN}/"')
+        # Network links must move to the matching company domain. A relative
+        # company path on another company's host would make its logo go back
+        # to the wrong profile when followed.
+        for company, domain in COMPANY_DOMAINS.items():
+            page = page.replace(f'href="/{company}/"', f'href="http://{domain}/"')
+        page = page.replace(f'data-company-path="/{slug}/"',
+                            f'data-company-path="/{slug}/" data-site-root="/"')
+    return page
 
 
 def _has_finance_detail(role, detail):
@@ -231,12 +125,17 @@ def _public_case(case, phase):
 
 def public_world(world):
     """Expose live activity while keeping financial and archived negotiation details private."""
-    result = {key: value for key, value in world.items() if key not in PRIVATE_WORLD_FIELDS}
+    result = {key: value for key, value in world.items()
+              if key not in PRIVATE_WORLD_FIELDS and key != "procurement_drafts"}
     result["tax"] = {"rate": world["tax"]["rate"]}
-    result["products"] = [{key: value for key, value in product.items() if key != "cost"}
+    result["products"] = [{key: value for key, value in product.items() if key not in {"cost", "demand_dataset"}}
                           for product in world["products"]]
     result["restock_holds"] = {name: {"quantity": hold["quantity"]}
                                for name, hold in world.get("restock_holds", {}).items()}
+    result["restock_requests"] = {
+        name: {key: value for key, value in request.items() if key != "stock_snapshot"}
+        for name, request in world.get("restock_requests", {}).items()
+    }
     if purchase := world.get("last_purchase"):
         result["last_purchase"] = _public_purchase(purchase)
     result["purchase_orders"] = [_public_purchase(purchase) for purchase in world.get("purchase_orders", [])]
@@ -257,4 +156,81 @@ def public_memory(rows):
         if _has_finance_detail(role, row["reason"]):
             entry["reason"] = FINANCE_DETAIL
         visible.append(entry)
+    return visible
+
+
+def observer_world(world):
+    """Public activity for the shared map, without private bids or AI inputs.
+
+    Public catalogue prices and storefront availability remain visible. Private
+    Company API data and director decisions are separate private views.
+    """
+    import copy
+    result = copy.deepcopy(public_world(world))
+    private_keys = {
+        "features", "prediction", "budget", "floor", "ceiling", "counter", "ask",
+        "agreed", "price", "unit_cost", "cost", "total", "goods_cost", "freight",
+        "vat", "invoice", "invoice_original", "paid_invoice", "expected_invoice",
+        "accepted_cost", "free_cash", "available", "fund", "profit", "revenue",
+        "profit_per_unit", "amount", "reason", "planned_money", "model",
+    }
+
+    def operational(value):
+        if isinstance(value, dict):
+            return {key: operational(item) for key, item in value.items() if key not in private_keys}
+        if isinstance(value, list):
+            return [operational(item) for item in value]
+        return value
+
+    for key in ("case", "last_purchase", "purchase_orders", "queue", "customer_results", "restock_requests"):
+        if key in result:
+            result[key] = operational(result[key])
+    for event in result["history"]:
+        safe = operational(event)
+        safe["detail"] = "Aktivitas " + str(event.get("role", "perusahaan")) + ". Rincian tersedia melalui akses perusahaan."
+        if "meeting" in safe:
+            safe["meeting"]["event"]["reason"] = "Rincian negosiasi bersifat internal perusahaan."
+        event.clear()
+        event.update(safe)
+    # Historical shipment profiles are model inputs, not public company records.
+    for supplier in result.get("suppliers", {}).values():
+        supplier.pop("profile", None)
+        supplier.pop("source_vendor", None)
+    return result
+
+
+def visual_world(world):
+    """Public rendering contract. Numeric business facts belong to floor APIs."""
+    import copy
+    visible = {key:copy.deepcopy(world.get(key)) for key in
+               ('tick','day','run_id','mode','opening','phase','scene','company_availability','calendar')}
+    visible['visual_only'] = True
+    # A bounded visual fill indicator is deliberately not the real inventory count.
+    visible['products'] = [{**photo(p['name']),**{key:p[key] for key in ('name','display_name','brand','model','category','retail','retail_idr') if key in p},
+                            'units':0 if not p['units'] else 1,
+                            'vendors':[{'name':v['name']} for v in p['vendors']]}
+                           for p in world['products']]
+    visible.update(queue=[],customer_results=[],restock_holds={},restock_requests={},purchase_orders=[],case=None,
+                   suppliers={name:{} for name in world.get('suppliers',{})},tax={'rate':world['tax']['rate']})
+    # Anonymous visual visitors do not carry real customer budgets or order sizes.
+    if world.get('queue'):
+        product=visible['products'][0]['name']
+        visible['queue']=[dict(id=i+1,product=product,quantity=1,buy=False,visit_intent='browse') for i in range(min(3,len(world['queue'])))]
+    history=[]
+    for event in world.get('history',[])[:20]:
+        safe={k:event[k] for k in ('tick','role','title','shipment','vendor') if k in event}
+        safe['detail']='Aktivitas '+str(event.get('role','perusahaan'))+'.'
+        if event.get('shipments'):
+            safe['shipments']=[{'vendor':s.get('vendor'),'route':{'carrier':s.get('route',{}).get('carrier')}} for s in event['shipments']]
+        if event.get('inspection'):
+            safe['inspection']={k:event['inspection'][k] for k in ('vendor','carrier','state') if k in event['inspection']}
+            safe['inspection']['damaged']=bool(event['inspection'].get('damaged'))
+        if event.get('carrier_quote'):
+            quote=event['carrier_quote']
+            safe['carrier_quote']={'product':quote.get('product'),'orders':[
+                {'vendor':order.get('vendor'),'selected_carrier':order.get('selected_carrier'),
+                 'options':[{key:option[key] for key in ('carrier','path','selected','eligible','online') if key in option}
+                            for option in order.get('options',[])]} for order in quote.get('orders',[])]}
+        history.append(safe)
+    visible['history']=history
     return visible

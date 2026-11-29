@@ -1,9 +1,19 @@
 import {placePoly} from './poly-assets.mjs';
 
-// Display order is Laptop, Monitor, Printer.
+export const sellerRoomSize = {width:20, depth:14};
+export const sellerEntrance = [12.4, 13.28];
+export const sellerBooths = [
+  {category:'Laptop', brand:'Lenovo', asset:'laptop', x:10, z:4.7, color:'#a9223b'},
+  {category:'Monitor', brand:'Lenovo', asset:'monitor', x:17.2, z:8.5, color:'#125a6c'},
+  {category:'Printer', brand:'Epson', asset:'printer', x:16.9, z:2.6, color:'#253d78'},
+];
+export function showroomCategory(product) {
+  return product.category || product.name;
+}
+
 export const showroomPositions = {
   buyer: [[4.75, 1.38], [6.95, 1.38], [9.15, 1.38]],
-  seller: [[1.7, 1.32], [4, 1.32], [6.3, 1.32]],
+  seller: sellerBooths.map(({x,z})=>[x,z]),
 };
 export const showroomProducts = ['Laptop', 'Monitor', 'Printer'];
 const deskSeat = (x, z, work = 'type') => ({x, z, facing: Math.PI, work});
@@ -14,8 +24,9 @@ const officeSeats = {
 };
 export const roomSeats = {
   buyer: {'staff-0': deskSeat(2.27, 3.48)},
-  seller: {'staff-0': deskSeat(7.81, 3.66), 'staff-2': deskSeat(8.30, 5.72)},
+  seller: {'staff-2': deskSeat(2.5, 10.17), 'reception-0': deskSeat(6.2, 12.77)},
   stock: {'staff-0': deskSeat(7.15, 3.83)},
+  director: {'staff-0':officeSeats['staff-0']},
   finance: officeSeats, procurement: officeSeats,
   deal: {
     'staff-0': deskSeat(4.35, 4.44, 'read'),
@@ -35,7 +46,13 @@ export function buildRoomStage(THREE, scene, room, role, assets = {}) {
   scene.add(stage);
   const batch = new Map();
   const stockDisplays = [];
+  const boothDisplays = [];
   const walkObstacles=[];
+  const {width, depth} = role==='seller' ? sellerRoomSize : {width:11, depth:8};
+  if(role==='seller') {
+    stage.userData.walkBounds = {maxX:width-.22, maxZ:depth-.22};
+    stage.userData.entrance = sellerEntrance;
+  }
   function obstacle(x,z,width,depth,kind='furniture'){
     walkObstacles.push({minX:x-width/2,maxX:x+width/2,minZ:z-depth/2,maxZ:z+depth/2,kind});
   }
@@ -64,15 +81,16 @@ export function buildRoomStage(THREE, scene, room, role, assets = {}) {
   const hardFloor = ['#cad5d9', '#d3dce0', '#c4d3d8', '#d0d8dd'];
   const floorColors = concrete ? hardFloor : softFloor;
 
-  box(5.5, -.18, 4, 11.18, .36, 8.18, '#546a76', false);
-  box(5.5, -.04, 4, 11, .073, 8, grout, false);
-  for (let row = 0; row < 16; row++) {
+  box(width/2, -.18, depth/2, width+.18, .36, depth+.18, '#546a76', false);
+  box(width/2, -.04, depth/2, width, .073, depth, grout, false);
+  for (let z = 0, row = 0; z < depth; z += .5, row++) {
     const offset = row % 2 === 0 ? 0 : .75;
-    for (let x = offset - 2.2; x < 11; x += 2.2) {
-      const left = Math.max(0, x), right = Math.min(11, x + 2.2);
+    const segmentDepth = Math.min(.5, depth-z);
+    for (let x = offset - 2.2; x < width; x += 2.2) {
+      const left = Math.max(0, x), right = Math.min(width, x + 2.2);
       if (right <= left) continue;
       const color = floorColors[(row + Math.round((x - offset) / 2.2) + 8) % floorColors.length];
-      box((left + right) / 2, -.008, row * .5 + .25, right - left - .013, .017, .484, color, false);
+      box((left + right) / 2, -.008, z+segmentDepth/2, right-left-.013, .017, segmentDepth-.016, color, false);
     }
   }
 
@@ -87,12 +105,12 @@ export function buildRoomStage(THREE, scene, room, role, assets = {}) {
   }
 
   // An open corner lets the camera see the workstations from above.
-  box(-.07, 1.2, 4, .14, 2.4, 8.04, '#c9ddd8', false);
-  box(5.5, 1.2, -.07, 11.16, 2.4, .14, '#f5e5d5', false);
-  box(-.025, .065, 4, .07, .13, 8, '#78888d', false);
-  box(5.5, .065, -.025, 11, .13, .07, '#87989c', false);
-  box(0, 2.42, 4, .23, .045, 8.1, '#748990', false);
-  box(5.5, 2.42, 0, 11.17, .045, .23, '#83979c', false);
+  box(-.07, 1.2, depth/2, .14, 2.4, depth+.04, '#c9ddd8', false);
+  box(width/2, 1.2, -.07, width+.16, 2.4, .14, '#f5e5d5', false);
+  box(-.025, .065, depth/2, .07, .13, depth, '#78888d', false);
+  box(width/2, .065, -.025, width, .13, .07, '#87989c', false);
+  box(0, 2.42, depth/2, .23, .045, depth+.10, '#748990', false);
+  box(width/2, 2.42, 0, width+.17, .045, .23, '#83979c', false);
 
   function window(x) {
     box(x, 1.52, .02, 2.05, 1.13, .07, cream, false);
@@ -101,7 +119,8 @@ export function buildRoomStage(THREE, scene, room, role, assets = {}) {
     box(x, 1.54, .09, 1.93, .037, .024, '#e5eff0', false);
     box(x, .95, .13, 2.09, .07, .25, '#c1cfd0', false);
   }
-  [1.85, 5.5, 9.15].forEach(window);
+  const windowPositions = role==='seller' ? [1.95, 6.1, 10.15, 14.16, 18.15] : [1.85, 5.5, 9.15];
+  windowPositions.forEach(window);
   for (const z of [2.1, 4, 5.9]) {
     box(.035, 1.57, z, .057, .74, .98, '#809296', false);
     box(.074, 1.57, z, .03, .62, .86, room.color, false);
@@ -126,8 +145,8 @@ export function buildRoomStage(THREE, scene, room, role, assets = {}) {
     }
   }
   plant(.65, .72);
-  plant(10.3, .75);
-  plant(10.42, 7.35);
+  plant(width-.7, .75);
+  plant(width-.58, depth-.65);
 
   function chair(x, z, facingWall = true, color = navy) {
     obstacle(x,z,.43,.43,'chair');
@@ -185,26 +204,18 @@ export function buildRoomStage(THREE, scene, room, role, assets = {}) {
     }
   }
 
-  function displayStands() {
+  function displayModel(index, parent, centerX, centerZ, scale = 1, displayHeight = .832) {
     const slate = '#263848', silver = '#afc3cd', glass = '#457e98';
-    const accents = ['#2a867f', '#2481a3', '#9e753b'];
-    showroomPositions[role].forEach(([x, z], index) => {
-      obstacle(x,z,1.57,.92);
-      const accent = accents[index];
-      const base=looseBox(stage,x,.39,z,1.46,.76,.78,'#e8e5d8');
-      const top=looseBox(stage,x,.77,z,1.57,.10,.92,'#fff3d9');
-      const stripe=looseBox(stage,x,.18,z+.399,1.34,.13,.024,accent);
-      const item=new THREE.Group();
-      item.name=showroomProducts[index];
-      stage.add(item);
-      const modelBox=(...args)=>looseBox(item,...args);
-      stockDisplays.push({item,base,top,stripe,accent});
-
-      const model = assets[['laptop','monitor','printer'][index]];
-      if (model) {
-        placePoly(item,model,{x,y:.832,z,width:1.23,height:[.50,.84,.47][index],depth:.75});
-        return;
-      }
+    const item = new THREE.Group();
+    item.position.set(centerX,displayHeight-.832*scale,centerZ);
+    item.scale.setScalar(scale);
+    parent.add(item);
+    const x=0,z=0;
+    const modelBox=(...args)=>looseBox(item,...args);
+    const model = assets[sellerBooths[index].asset];
+    if (model) {
+      placePoly(item,model,{x,y:.832,z,width:1.23,height:[.50,.84,.47][index],depth:.75});
+    } else {
       if (index === 0) {
         // Open laptop with a combined keyboard deck and screen.
         modelBox(x, .856, z + .03, .93, .068, .57, silver);
@@ -236,7 +247,79 @@ export function buildRoomStage(THREE, scene, room, role, assets = {}) {
         modelBox(x - .10, .998, z + .38, .49, .012, .22, '#ffffee');
         modelBox(x + .35, 1.116, z + .29, .12, .045, .028, '#80b797');
       }
+    }
+    return item;
+  }
+
+  function displayStands() {
+    const accents = ['#2a867f', '#2481a3', '#9e753b'];
+    showroomPositions.buyer.forEach(([x, z], index) => {
+      obstacle(x,z,1.57,.92);
+      const accent = accents[index];
+      const base=looseBox(stage,x,.39,z,1.46,.76,.78,'#e8e5d8');
+      const top=looseBox(stage,x,.77,z,1.57,.10,.92,'#fff3d9');
+      const stripe=looseBox(stage,x,.18,z+.399,1.34,.13,.024,accent);
+      const item=displayModel(index,stage,x,z);
+      item.name=showroomProducts[index];
+      stockDisplays.push({item,base,top,stripe,accent});
     });
+  }
+
+  function makeBoothSign(parent, {x,z,brand,category}) {
+    if (typeof document === 'undefined') return;
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.fillStyle = '#f9f4df';
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 43px system-ui, sans-serif';
+    ctx.fillText(category.toUpperCase(),256,brand?56:80);
+    ctx.font = '31px system-ui, sans-serif';
+    ctx.fillText(brand,256,103);
+    const map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.7,.46),new THREE.MeshBasicMaterial({map,transparent:true}));
+    sign.position.set(x,2.08,z-.486);
+    parent.add(sign);
+    return sign;
+  }
+
+  function displayBooths() {
+    sellerBooths.forEach((booth,index)=>{
+      const {x,z,category,color}=booth;
+      obstacle(x,z,3.20,1.25,'booth');
+      mat(x,z+1.48,3.18,1.33,'#dfdacf',color);
+      const counter = new THREE.Group();
+      counter.name = 'Booth '+category;
+      counter.userData.boothCategory = category;
+      stage.add(counter);
+      looseBox(counter,x,.43,z,3.08,.86,1.15,'#e7dfcf');
+      const edge = looseBox(counter,x,.88,z,3.20,.15,1.25,color);
+      looseBox(counter,x,.96,z,3.13,.045,1.19,'#fff4e2');
+      looseBox(counter,x,.36,z+.586,2.89,.38,.03,color);
+      for(const dx of [-1.40,1.40])looseBox(counter,x+dx,1.45,z-.52,.10,1.26,.10,color);
+      looseBox(counter,x,2.08,z-.52,2.9,.52,.06,color);
+      makeBoothSign(counter,booth);
+
+      const displays=[-.96,0,.96].map((dx,slot)=>{
+        const patch=looseBox(counter,x+dx,.99,z,.86,.035,.83,'#ccd4d2');
+        const item=displayModel(index,counter,x+dx,z,[.64,.68,.70][slot],1.015);
+        item.userData.stockDisplay = true;
+        const indicator=looseBox(counter,x+dx,.92,z+.637,.36,.045,.025,'#a44c55',false);
+        return {item,patch,indicator};
+      });
+      boothDisplays.push({counter,edge,booth,displays});
+    });
+    stage.userData.boothTargets = boothDisplays.map(({counter})=>counter);
+    stage.userData.selectBooth = selected => {
+      for (const {edge,booth} of boothDisplays) {
+        edge.material.color.set(booth.color);
+        edge.material.emissive.set(booth.category===selected ? booth.color : '#000000');
+        edge.material.emissiveIntensity=.43;
+      }
+    };
   }
 
   if (role === 'stock') {
@@ -246,13 +329,22 @@ export function buildRoomStage(THREE, scene, room, role, assets = {}) {
     obstacle(9.8,6.52,1.08,.71);
     for (const z of [6.26,6.52,6.78]) box(9.8,.09,z,1.08,.1,.19,'#a9764d');
   } else if (role === 'seller') {
-    mat(4.69, 5.6, 6.5, 2.45, '#4e728f', '#93b9cc');
-    displayStands();
-    shelf(2.37, 3.0, 'products');
-    desk(7.96, 3.08, 1.9, .73, false);
-    box(8.7, .82, 3.12, .46, .19, .32, '#779da8');
-    box(8.7, .92, 3.14, .21, .009, .17, '#2c4e61');
-    desk(8.45, 5.16, 1.12, .65, false);
+    mat(11.3, 9.85, 6.6, 2.4, '#4d718b', '#91b1c2');
+    displayBooths();
+    mat(9.3, 12, 3.65, 1.3, '#b6d5c8', '#51857a');
+    desk(6.2, 12.1, 1.7, .73);
+    looseBox(stage,6.2,1.73,11.61,2.72,.47,.09,'#29594f');
+    const lobbySign=makeBoothSign(stage,{x:6.2,z:12.15,brand:'',category:'Lobi pelanggan'});
+    lobbySign?.position.set(6.2,1.72,11.67);
+
+    shelf(5.8, 2.15, 'cartons');
+    desk(2.5, 9.5, 2.55, .85, false);
+    box(3.31, .82, 9.55, .46, .19, .32, '#779da8');
+    box(3.31, .92, 9.57, .21, .009, .17, '#2c4e61');
+    mat(3.75, 7.25, 3.6, 2.9, '#e6d8ba', '#b18041');
+    looseBox(stage,2.5,1.61,9.03,2.72,.47,.09,'#55412c');
+    const checkoutSign=makeBoothSign(stage,{x:2.5,z:9.57,brand:'',category:'Kasir'});
+    checkoutSign?.position.set(2.5,1.60,9.09);
   } else if (role === 'buyer') {
     mat(4.75, 5.69, 7.64, 2.75, '#679484', '#bfd8c5');
     desk(2.42, 2.9, 1.92);
@@ -278,8 +370,25 @@ export function buildRoomStage(THREE, scene, room, role, assets = {}) {
     desk(8.14, 4.05, 1.18, .60);
   } else {
     mat(5.37, 4.21, 7.09, 4.44, role === 'finance' ? '#4e537a' : '#485e76', room.color);
-    for (const [x, z] of [[3.15, 3.19], [7.34, 3.6], [7.48, 6.24]]) desk(x, z);
-    if (role === 'carrier') {
+    for (const [x, z] of (role==='director'?[[3.15,3.19]]:[[3.15, 3.19], [7.34, 3.6], [7.48, 6.24]])) desk(x, z);
+    if (role === 'procurement' || role === 'director') {
+      mat(4.72,6.05,3.85,2.66,'#5e726c','#aac6a9');
+      obstacle(4.75,6.08,2.35,.86);
+      box(4.75,.72,6.08,2.35,.105,.86,desktop);
+      for(const x of [3.77,5.73]) box(x,.35,6.08,.12,.70,.64,wood);
+      box(4.38,.781,6.18,.38,.018,.25,'#f5f1df');
+      box(5.15,.781,5.98,.48,.018,.31,'#7da9a4');
+      chair(3.89,6.89,true,'#517a71');
+      chair(5.56,5.25,false,'#517a71');
+      obstacle(1.72,5.91,1.55,.58);
+      box(1.72,.055,5.91,1.52,.11,.58,'#557270');
+      for(const x of [1.10,2.34])box(x,.72,5.91,.075,1.33,.105,metal);
+      stage.userData.planBoard=looseBox(stage,1.72,1.44,5.91,1.78,.99,.10,'#24444a');
+      box(1.72,1.08,5.972,1.72,.038,.025,'#75c4a2',false);
+      for(const [x,z] of [[1.33,1.20],[1.73,1.38],[2.13,1.55]]){
+        box(x,z,5.972,.26,.07,.025,'#e3dcb3',false);
+      }
+    } else if (role === 'carrier') {
       shelf(2.0, 1.0, 'cartons');
       obstacle(9.75,6.28,1.14,.89);
       for (const z of [5.92,6.28,6.64]) box(9.75,.07,z,1.14,.11,.17,'#a9764d');
@@ -344,14 +453,30 @@ export function buildRoomStage(THREE, scene, room, role, assets = {}) {
   }
   stage.userData.setStock=products=>{
     const counts=new Map(products.map(({name,units})=>[name,Math.max(0,Math.trunc(units)||0)]));
+    const categoryCounts = new Map();
+    for (const product of products) {
+      const category = showroomCategory(product);
+      categoryCounts.set(category,(categoryCounts.get(category)??0)+counts.get(product.name));
+    }
     const total=[...counts.values()].reduce((sum,count)=>sum+count,0);
     for(const mesh of cartons)mesh.count=Math.min(total,stage.userData.cartonCapacity);
     for(const [index,{item,base,top,stripe,accent}] of stockDisplays.entries()){
-      const available=(counts.get(showroomProducts[index])??0)>0;
+      const available=(categoryCounts.get(showroomProducts[index])??0)>0;
       item.visible=available;
       base.material.color.set(available?'#e8e5d8':'#c64848');
       top.material.color.set(available?'#fff3d9':'#e97564');
       stripe.material.color.set(available?accent:'#87302e');
+    }
+    for (const {booth,displays} of boothDisplays) {
+      const variants=products.filter(product=>showroomCategory(product)===booth.category);
+      displays.forEach(({item,patch,indicator},index)=>{
+        const product=variants[index];
+        const available=(counts.get(product?.name)??0)>0;
+        item.name=product?.display_name??product?.name??booth.category+' '+(index+1);
+        item.userData.stockAvailable=available;
+        patch.material.color.set(available?'#bed5c7':'#e3c3be');
+        indicator.material.color.set(available?'#338b60':'#a44c55');
+      });
     }
   };
 

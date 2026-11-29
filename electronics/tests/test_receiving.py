@@ -1,3 +1,4 @@
+from approval_fixture import legacy_world
 from contextlib import closing
 import json
 from pathlib import Path
@@ -12,13 +13,36 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import agent as server
 from finance import vat
+from database import accounts
+import simulation_clock
+from approval_fixture import approve_pending
 
 
 class ReceivingTests(unittest.TestCase):
+    def single_shipment_world(self, mode):
+        # Receipt assertions inspect one invoice. Restrict the fixture to one
+        # supplier, since the expanded store normally splits some restocks.
+        world = legacy_world(mode)
+        world.update(phase="procurement", case={"product": "Laptop", "quantity": 0, "buy": False, "restock": 4})
+        world["company_availability"].update({name: False for name in world["suppliers"] if name != "CloudSoft Corp."})
+        return world
+
+    def simulator_session(self):
+        credential = next(row for row in reversed(server.INITIAL_CREDENTIALS) if row["username"] == "simulator")
+        with server.connect() as db, db:
+            status, body = accounts.authenticate(db, "simulator", credential["password"])
+            self.assertEqual(status, 200)
+            token = body["token"]
+            status, _ = accounts.change_password(db, "Bearer " + token, credential["password"], "fixture-secret-123")
+            self.assertEqual(status, 200)
+            simulation_clock.configure(db, running=False)
+        return token
+
     def advance_to_receipt(self, world):
         for _ in range(300):
             if world["phase"] == "receive":
                 return
+            approve_pending(world)
             server.step(world, world["mode"])
         self.fail("Simulation did not reach an incoming shipment.")
 
@@ -37,10 +61,11 @@ class ReceivingTests(unittest.TestCase):
 
     def finish_purchase(self, world):
         while world["phase"] in {"receive", "invoice_check", "invoice_correction"}:
+            approve_pending(world)
             server.step(world, world["mode"])
 
     def test_damage_excludes_stock_and_holds_payment_until_invoice_is_corrected(self):
-        world = server.new_world("damage")
+        world = self.single_shipment_world("damage")
         self.advance_to_receipt(world)
         shipment = world["case"]
         product = self.product_for_shipment(world)
@@ -56,6 +81,7 @@ class ReceivingTests(unittest.TestCase):
         self.assertGreaterEqual(reserved, original_invoice)
         self.assertGreater(original_invoice, corrected_invoice)
 
+        approve_pending(world)
         server.step(world, "damage")
         inspected = self.inspection(world, "inspected")
         self.assertEqual((inspected["ordered"], inspected["accepted"], inspected["damaged"]),
@@ -69,14 +95,17 @@ class ReceivingTests(unittest.TestCase):
 
         # An interrupted simulation retains the inspection and outstanding invoice.
         world = json.loads(json.dumps(world))
+        approve_pending(world)
         server.step(world, "damage")
         self.inspection(world, "invoice_hold")
         self.assertEqual(self.balances(world), (cash, input_vat, reserved, fund))
 
+        approve_pending(world)
         server.step(world, "damage")
         self.inspection(world, "invoice_corrected")
         self.assertEqual(self.balances(world), (cash, input_vat, reserved, fund))
 
+        approve_pending(world)
         server.step(world, "damage")
         self.inspection(world, "paid")
         paid_balances = (round(cash - corrected_invoice, 4), round(input_vat + corrected_vat, 4),
@@ -92,16 +121,21 @@ class ReceivingTests(unittest.TestCase):
         self.assertEqual(order["vat"], corrected_vat)
         self.assertEqual(order["invoice"], corrected_invoice)
 
+        approve_pending(world)
         server.step(world, "damage")
         self.assertEqual(self.balances(world), paid_balances)
+        world["company_availability"].clear()
+        world.update(phase="procurement", case={"product": "Laptop", "quantity": 0, "buy": False, "restock": 4})
         self.advance_to_receipt(world)
+        approve_pending(world)
         server.step(world, "damage")
         self.assertEqual(self.inspection(world, "inspected")["damaged"], 0)
+        approve_pending(world)
         server.step(world, "damage")
         self.inspection(world, "paid")
 
     def test_healthy_shipment_pays_original_invoice_after_inspection(self):
-        world = server.new_world("healthy")
+        world = self.single_shipment_world("healthy")
         self.advance_to_receipt(world)
         product = self.product_for_shipment(world)
         stock_before = product["units"]
@@ -109,12 +143,14 @@ class ReceivingTests(unittest.TestCase):
         cost = world["case"]["total"]
         cash, input_vat, invoice, fund = self.balances(world)
 
+        approve_pending(world)
         server.step(world, "healthy")
         inspected = self.inspection(world, "inspected")
         self.assertEqual((inspected["accepted"], inspected["damaged"]), (ordered, 0))
         self.assertEqual(product["units"], stock_before + ordered)
         self.assertEqual(self.balances(world), (cash, input_vat, invoice, fund))
 
+        approve_pending(world)
         server.step(world, "healthy")
         self.inspection(world, "paid")
         self.assertEqual(self.balances(world), (round(cash - invoice, 4),
@@ -125,11 +161,12 @@ class ReceivingTests(unittest.TestCase):
     def test_automatic_cash_opening_recovers_through_sales_and_restocks(self):
         # A seeded automatic session starts with little cash and other products on the shelf.
         seed = next(seed for seed in range(100) if Random(seed).choice(server.OPENINGS) == "cash")
-        world = server.new_world("auto", rng=Random(seed))
+        world = legacy_world("auto", rng=Random(seed))
         self.assertEqual(world["opening"], "cash")
         transitions = []
         for _ in range(200):
             # A step from an old client cannot override the stored opening.
+            approve_pending(world)
             server.step(world, "healthy")
             self.assertEqual(world["mode"], "auto")
             event = world["history"][0]
@@ -159,16 +196,17 @@ class ReceivingTests(unittest.TestCase):
         self.assertEqual(transitions, ["held", "sold", "released", "paid"])
 
     def test_automatic_mode_can_start_in_all_openings(self):
-        openings = {server.new_world("auto", rng=Random(seed))["opening"] for seed in range(100)}
+        openings = {legacy_world("auto", rng=Random(seed))["opening"] for seed in range(100)}
         self.assertEqual(openings, set(server.OPENINGS))
 
     def test_stockout_closes_sale_and_delivery_allows_new_purchase(self):
-        world = server.new_world("stock")
+        world = legacy_world("stock")
         laptop = world["products"][0]
         customer = {"id": 1, "product": laptop["name"], "quantity": 3, "buy": True}
         world.update(phase="seller", case=customer.copy(), customer_count=1)
         cash_before = world["cash"]
 
+        approve_pending(world)
         server.step(world, "stock")
         self.assertEqual(world["customer_results"][0]["status"], "Stok kosong")
         self.assertEqual(world["cash"], cash_before)
@@ -178,8 +216,10 @@ class ReceivingTests(unittest.TestCase):
 
         self.advance_to_receipt(world)
         self.assertEqual(laptop["units"], 0)
+        approve_pending(world)
         server.step(world, "stock")
         self.inspection(world, "inspected")
+        approve_pending(world)
         server.step(world, "stock")
         paid = self.inspection(world, "paid")
         self.assertEqual(laptop["units"], paid["accepted"])
@@ -189,18 +229,21 @@ class ReceivingTests(unittest.TestCase):
         self.assertEqual(world["customer_results"][0]["status"], "Stok kosong")
 
         world["queue"].append({**customer, "id": 2, "quantity": 1})
+        approve_pending(world)
         server.step(world, "stock")
+        approve_pending(world)
         server.step(world, "stock")
         self.assertEqual(world["last_sale"]["customer"], 2)
         self.assertEqual(laptop["units"], stock_before_next_sale - 1)
         self.assertEqual([result["status"] for result in world["customer_results"]], ["Terlayani", "Stok kosong"])
 
     def test_insufficient_stock_rejects_full_transaction(self):
-        world = server.new_world("stock")
+        world = legacy_world("stock")
         laptop = world["products"][0]
         laptop["units"] = 2
         world.update(phase="seller", case={"id": 1, "product": laptop["name"], "quantity": 3, "buy": True})
 
+        approve_pending(world)
         server.step(world, "stock")
         self.assertEqual(laptop["units"], 2)
         self.assertIsNone(world["last_sale"])
@@ -208,7 +251,7 @@ class ReceivingTests(unittest.TestCase):
         self.assertNotIn("waiting", world)
 
     def test_saved_backorders_are_closed_without_discarding_normal_queue(self):
-        world = server.new_world("stock")
+        world = legacy_world("stock")
         order = {"product": "Laptop", "quantity": 1, "buy": True}
         world.update(waiting=[{**order, "id": 1}],
                      queue=[{**order, "id": 2, "restocked": True}, {**order, "id": 3}],
@@ -228,6 +271,7 @@ class ReceivingTests(unittest.TestCase):
         def request(path, method):
             handler = object.__new__(server.Handler)
             handler.path = path
+            handler.headers = {"Authorization": "Bearer " + simulator_token}
             response = []
             handler.send_data = lambda body, status=200: response.append((status, body))
             getattr(handler, f"do_{method}")()
@@ -237,6 +281,7 @@ class ReceivingTests(unittest.TestCase):
 
         with TemporaryDirectory() as folder, patch.object(server, "DB", Path(folder) / "world.sqlite3"):
             server.initialize()
+            simulator_token = self.simulator_session()
             self.assertIn("auto", request("/api/models", "GET")["scenarios"])
             reset = request("/api/reset/auto", "POST")
             self.assertEqual(reset["mode"], "auto")
@@ -259,6 +304,7 @@ class ReceivingTests(unittest.TestCase):
 
         with TemporaryDirectory() as folder, patch.object(server, "DB", Path(folder) / "world.sqlite3"):
             server.initialize()
+            simulator_token = self.simulator_session()
             with server.connect() as db, db:
                 world = server.load_world(db)
                 world["company_availability"] = {server.COMPANY_NAMES[slug]: False for slug in COMPANY_PROFILES}
@@ -284,9 +330,14 @@ class ReceivingTests(unittest.TestCase):
 
             # District availability controls remain usable while a site is closed.
             slug = "cloudsoft"
+            credential=next(row for row in reversed(server.INITIAL_CREDENTIALS) if row['username']=='admin.cloudsoft')
+            with server.connect() as db,db:
+                _,body=accounts.authenticate(db,'admin.cloudsoft',credential['password'])
+                simulator_token=body['token']
+                accounts.change_password(db,'Bearer '+simulator_token,credential['password'],'fixture-company-secret')
             handler = object.__new__(server.Handler)
             handler.path = f"/api/companies/{slug}/availability"
-            handler.headers = {"Content-Type": "application/json"}
+            handler.headers = {"Content-Type": "application/json", "Authorization": "Bearer " + simulator_token}
             handler.read_json_body = lambda message: {"online": True}
             replies = []
             handler.send_data = lambda body, status=200: replies.append(status)
@@ -295,9 +346,86 @@ class ReceivingTests(unittest.TestCase):
             status, body = request(f"/{slug}/dashboard/")
             self.assertEqual(status, 200)
             self.assertIn('data-company-offline="false"', body.decode())
-            self.assertIn("company-profile.js", body.decode())
+            self.assertIn("landing.js", body.decode())
             self.assertEqual(request(f"/api/companies/{slug}/status")[1]["online"], True)
             self.assertEqual(request(f"/api/companies/{slug}/access")[0], 200)
+
+    def test_local_domain_setup_preserves_other_hosts_and_is_repeatable(self):
+        from local_domains import hosts_with_domains, BEGIN, LOCAL_HOSTS, hostname
+
+        original = "# Existing settings\r\n192.0.2.1 intranet.example\r\n"
+        configured = hosts_with_domains(original)
+        self.assertEqual(hosts_with_domains(configured), configured)
+        self.assertEqual(configured.count(BEGIN), 1)
+        self.assertEqual(hosts_with_domains(configured, remove=True), original)
+        self.assertEqual(hostname("WWW.BizDistrik.COM:80"), "www.bizdistrik.com")
+        for name in LOCAL_HOSTS:
+            self.assertIn("127.0.0.1 " + name, configured)
+        with self.assertRaises(ValueError):
+            hosts_with_domains("192.0.2.1 www.toweragent.com\n")
+
+    def test_legacy_addresses_redirect_to_local_domains(self):
+        from local_domains import COMPANY_DOMAINS, TOWER_DOMAIN
+        routes = [("/", TOWER_DOMAIN)]
+        routes.extend(("/" + slug + "/", domain) for slug, domain in COMPANY_DOMAINS.items())
+        routes.extend(("/" + slug + "/dashboard/?view=profile", domain) for slug, domain in COMPANY_DOMAINS.items())
+        with patch.object(server, "configured", return_value=True):
+            for path, domain in routes:
+                handler = object.__new__(server.Handler)
+                handler.path = path
+                handler.headers = {"Host": "127.0.0.1:8081"}
+                locations = []
+                handler.redirect_site = locations.append
+                handler.do_GET()
+                query = "?view=profile" if "?" in path else ""
+                self.assertEqual(locations, ["http://" + domain + "/" + query])
+            handler = object.__new__(server.Handler)
+            handler.path = "/api/models"
+            handler.headers = {"Host": "127.0.0.1:8081"}
+            replies = []
+            handler.send_data = lambda body: replies.append(body)
+            handler.do_GET()
+            sites = replies[0]["company_policy"]["sites"]
+            self.assertEqual(sites["PT. Biz Indonesia Market"], "http://www.bizdistrik.com/")
+
+    def test_local_domain_roots_and_company_links(self):
+        from local_domains import COMPANY_DOMAINS, TOWER_DOMAIN
+        from html import escape
+
+        def get(path, host):
+            handler = object.__new__(server.Handler)
+            handler.path = path
+            handler.headers = {"Host": host}
+            replies = []
+            handler.send_data = lambda body, mime="application/json", status=200: replies.append((body, mime, status))
+            handler.do_GET()
+            return replies[0]
+
+        with TemporaryDirectory() as folder, patch.object(server, "DB", Path(folder) / "world.sqlite3"):
+            server.initialize()
+            body, mime, status = get("/", TOWER_DOMAIN)
+            self.assertEqual((mime, status), ("text/html", 200))
+            self.assertIn('id="map"', body.decode())
+            metadata, _, _ = get("/api/models", TOWER_DOMAIN)
+            for slug, domain in COMPANY_DOMAINS.items():
+                self.assertEqual(metadata["company_policy"]["sites"][server.COMPANY_NAMES[slug]], "http://" + domain + "/")
+                for host in (domain, domain.removeprefix("www."), domain.upper() + ":80"):
+                    body, mime, status = get("/", host)
+                    self.assertEqual((mime, status), ("text/html", 200))
+                    self.assertIn(f'data-company="{escape(server.COMPANY_NAMES[slug])}"', body.decode())
+                    self.assertIn('data-site-root="/"', body.decode())
+                    self.assertIn("http://" + TOWER_DOMAIN + "/", body.decode())
+                self.assertEqual(get("/company-status.js", domain)[2], 200)
+                self.assertEqual(get(f"/api/companies/{slug}/status", domain)[0]["online"], True)
+            with server.connect() as db, db:
+                world = server.load_world(db)
+                world["company_availability"]["CloudSoft Corp."] = False
+                server.storage.save_world(db, world)
+            self.assertEqual(get("/", COMPANY_DOMAINS["cloudsoft"])[2], 503)
+            self.assertIn('data-company-offline="true"', get("/", COMPANY_DOMAINS["cloudsoft"])[0].decode())
+            with patch.object(server, "configured", return_value=False):
+                legacy, _, _ = get("/api/models", "127.0.0.1:8081")
+            self.assertEqual(legacy["company_policy"]["sites"], legacy["company_policy"]["pages"])
 
     def test_company_sites_have_direct_urls_for_all_companies(self):
         with TemporaryDirectory() as folder, patch.object(server, "DB", Path(folder) / "world.sqlite3"):
@@ -324,9 +452,9 @@ class ReceivingTests(unittest.TestCase):
                     profile = body.decode("utf-8")
                     self.assertIn(f'data-company="{escape(name)}"', profile)
                     self.assertIn(f'data-company-path="{path}"', profile)
-                    self.assertIn('id="company-panel"', profile)
-                    self.assertIn('href="#aturan"', profile)
-                    self.assertIn('href="#biaya-logistik"', profile)
+                    self.assertIn('id="site-login"', profile)
+                    self.assertNotIn('data-company-view', profile)
+                    self.assertIn('data-login-open', profile)
                     self.assertNotIn('dashboard/#', profile)
                     alias, mime, status = get(f"{path}dashboard/")
                     self.assertEqual((mime, status), ("text/html", 200))
@@ -337,7 +465,7 @@ class ReceivingTests(unittest.TestCase):
             self.assertEqual(get("/perusahaan-tidak-ada/")[2], 404)
 
     def test_migration_archives_retired_supplier_and_settles_committed_invoice(self):
-        world = server.new_world("healthy")
+        world = legacy_world("healthy")
         self.advance_to_receipt(world)
         order = server.active_order(world)
         order_id, invoice = order["id"], order["invoice"]
@@ -376,7 +504,7 @@ class ReceivingTests(unittest.TestCase):
                          ("paid", invoice, server.ARCHIVED_SUPPLIER))
 
     def test_migration_requotes_uncommitted_retired_supplier(self):
-        world = server.new_world("healthy")
+        world = legacy_world("healthy")
         case = {"product": "Laptop", "quantity": 0, "restock": 6, "buy": False, "deadline_days": 4}
         world.update(supply_version=1, phase="finance",
                      case={**case, "orders": [{"vendor": server.RETIRED_SUPPLIER}], "agreed": 123.45})

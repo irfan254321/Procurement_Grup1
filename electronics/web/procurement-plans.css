@@ -1,0 +1,71 @@
+.procurement-board {
+  width:min(66rem,calc(100% - 1.5rem));
+  max-height:90dvh;
+  box-sizing:border-box;
+  padding:clamp(1rem,3vw,2rem);
+  border:1px solid #c4d9d0;
+  border-radius:18px;
+  background:#fbfdfb;
+  color:#183834;
+  box-shadow:0 20px 70px #132b2a4d;
+}
+.procurement-board::backdrop {background:#17333099}
+.procurement-approval-form{display:flex;flex-wrap:wrap;gap:.65rem;margin:1rem 0;padding:1rem;border:1px solid #adc6bb;background:#edf4ee}
+.procurement-approval-form textarea{box-sizing:border-box;flex-basis:100%;width:100%;min-height:75px;padding:.65rem;font:inherit;border:1px solid #adc6bb;background:#fbfdfb;color:#183834}
+.procurement-approval-form button{min-height:42px;cursor:pointer}
+.procurement-approval-form p{flex-basis:100%}
+.procurement-board-header,.floor-plan-tools {
+  display:flex;
+  align-items:center;
+  gap:.65rem;
+  flex-wrap:wrap;
+}
+.procurement-board-header {justify-content:space-between}
+.procurement-board-header h2 {margin:0}
+.procurement-board form,
+.procurement-board form label:not([hidden]),
+.procurement-plan-select {
+  display:grid;
+  gap:.35rem;
+}
+.procurement-board form {max-width:26rem;gap:.8rem}
+.procurement-board input,.procurement-plan-select select {
+  width:100%;
+  padding:.6rem;
+  border:1px solid #adc6bb;
+  border-radius:8px;
+  background:#fff;
+  color:#183834;
+}
+.procurement-board button,.floor-plan-tools button {
+  padding:.55rem .8rem;
+  border:1px solid #a5beb0;
+  border-radius:8px;
+  background:#e4f0e9;
+  color:#17443a;
+  cursor:pointer;
+}
+#procurement-board [hidden],#floor-plan-tools[hidden] {display:none}
+#procurement-board-lock {margin-top:1rem}
+.procurement-plan-select {max-width:32rem;margin-block:.65rem}
+.procurement-plan-tables {display:grid;gap:.9rem}
+.procurement-plan-tables section {
+  background:#fff;
+  border:1px solid #d9e5dd;
+  border-radius:10px;
+  min-width:0;
+  padding:.85rem;
+}
+.procurement-plan-tables h3 {margin:0 0 .45rem;font-size:1rem}
+.procurement-plan-scroll {overflow:auto}
+.procurement-plan-scroll table {border-collapse:collapse;width:100%;font-size:.9rem}
+.procurement-plan-scroll :is(th,td) {text-align:left;padding:.5rem;border-bottom:1px solid #e6eee8}
+.procurement-plan-scroll th {background:#eaf3ed}
+.floor-plan-tools {padding:.8rem}
+.floor-plan-tools p {margin:0;flex:1 1 14rem}
+.plan-board-pin {
+  background:#213c42!important;
+  border-color:#6cc5a2!important;
+  color:#fff!important;
+  font-weight:700;
+}

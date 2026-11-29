@@ -11,7 +11,7 @@ function inspectionScene(event) {
     const {product, vendor} = event.inspection;
     return `<section class="ship-scene inspection-scene" aria-label="${esc(event.title)}" aria-live="polite">
       <div class="ship-caption">
-        <strong>${esc(event.title)} · ${esc(product)}</strong>
+      <strong>${esc(event.title)} · ${esc(productLabel(product))}</strong>
         <span>${esc(vendor)}</span>
       </div>
       ${inspectionCounts(event.inspection)}
@@ -96,7 +96,7 @@ function negotiationScene({company,vendor,event,round,vendorPosition,vendorTotal
       <path d="M277 171l9-8h42l8 8z" fill="#f8fbff" stroke="#abc0dd"/><path d="M289 166h27m-30 3h27" stroke="#8aa7c9"/>
       </svg></div>
       <div class="meeting-parties"><span class="${active&&buyer?'meeting-speaking':''}"><small>Pembeli</small>${esc(company)}</span><span class="${active&&!buyer?'meeting-speaking':''}"><small>Vendor</small>${esc(vendor)}</span></div>
-      ${event?`<div class="meeting-message ${buyer?'meeting-from-buyer':'meeting-from-vendor'}" role="status"><small>${esc(actor)} · ${esc(label[event.action]??event.action)}</small><strong>${esc(rupiah(event.amount))} <span>per unit</span></strong><p>${esc(event.reason)}</p></div>`:`<div class="meeting-message meeting-intro" role="status"><strong>${blocked?'Tidak lanjut ke tawar-menawar':'Negosiasi akan dimulai'}</strong><p>${blocked?'Syarat awal belum terpenuhi.':`Tim ${esc(company)} bertemu dengan ${esc(vendor)} untuk membahas penawaran pengadaan.`}</p></div>`}
+      ${event?`<div class="meeting-message ${buyer?'meeting-from-buyer':'meeting-from-vendor'}" role="status"><small>${esc(actor)} · ${esc(label[event.action]??event.action)}</small><strong>${event.amount==null?'Penawaran internal':esc(rupiah(event.amount))+' <span>per unit</span>'}</strong><p>${esc(event.reason)}</p></div>`:`<div class="meeting-message meeting-intro" role="status"><strong>${blocked?'Tidak lanjut ke tawar-menawar':'Negosiasi akan dimulai'}</strong><p>${blocked?'Syarat awal belum terpenuhi.':`Tim ${esc(company)} bertemu dengan ${esc(vendor)} untuk membahas penawaran pengadaan.`}</p></div>`}
       </section>`;
 }
 
@@ -117,7 +117,7 @@ function carrierQuoteScene(quote){
     return '<div class="quote-batch"><h4>'+esc(order.vendor)+' · '+esc(order.quantity)+' unit</h4><ul>'+rows+'</ul></div>';
   }).join('');
   return '<section class="carrier-quote-scene" aria-label="Penawaran ekspedisi"><div class="quote-title">'+
-    '<strong>Penawaran 3 ekspedisi</strong><small>'+esc(quote.product)+' · '+esc(quote.quantity)+
+    '<strong>Penawaran 3 ekspedisi</strong><small>'+esc(productLabel(quote.product))+' · '+esc(quote.quantity)+
     ' unit · tenggat '+esc(quote.deadline_days)+' hari</small></div>'+batches+'</section>';
 }
 

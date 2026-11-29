@@ -56,6 +56,16 @@ def supplier_names(catalog):
     return sorted({vendor["name"] for product in catalog for vendor in product["vendors"]})
 
 
+def ensure_supplier_stock(world, catalog):
+    """Seed only missing SKU stock without replenishing existing balances."""
+    for product in catalog:
+        for offer in product["vendors"]:
+            supplier = world["suppliers"].get(offer["name"])
+            if supplier is not None:
+                stock = supplier.setdefault("stock", {})
+                stock.setdefault(product["name"], supplier["capacity"] * 3)
+
+
 def init_supply(world, catalog):
     world.setdefault("day", 0)
     world.setdefault("purchase_count", 0)
@@ -77,11 +87,12 @@ def init_supply(world, catalog):
             "name": name, "profile": profile,
             "source_vendor": profile.get("source_vendor", profile.get("vendor", "")),
             "capacity": capacity, "capacity_remaining": capacity,
-            "stock": {product["name"]: capacity * 3 for product in catalog},
+            "stock": {},
             "lead_days": None, "late_probability": None,
             "domain_transfer": True, "index": index,
         }
     world.update(suppliers=suppliers, supply_version=SUPPLY_VERSION)
+    ensure_supplier_stock(world, catalog)
     world.setdefault("supply_replenished_tick", world["tick"])
     world.setdefault("purchase_orders", [])
 
@@ -163,11 +174,15 @@ def quote_routes(world, vendor, quantity, unit_price):
     for service in freight_services(vendor, supplier["index"]):
         source_mode = service["source_mode"]
         if source_mode not in predictions:
-            predictions[source_mode] = predict_supply(supplier["profile"], quantity, mode=source_mode)
+            predictions[source_mode] = ({"predicted_days":float(supplier["profile"]["scheduled_days"]),"late_probability":.1}
+                if "calendar" in world else predict_supply(supplier["profile"], quantity, mode=source_mode))
         prediction = predictions[source_mode]
         source_days = float(prediction["predicted_days"])
         lead_days = max(1, min(12, ceil(source_days / HISTORICAL_DAYS_PER_SIM_DAY * service["speed"])))
-        risk = max(0, min(1, float(prediction["late_probability"])))
+        from predictive import risk_features, probability
+        inputs=risk_features(supplier["index"],list(CARRIERS).index(service["carrier"]),quantity,lead_days,service["distance"],1)
+        risk=probability("late",inputs) if "calendar" in world else float(prediction["late_probability"])
+        damage=probability("damage",inputs,.03) if "calendar" in world else 0
         from agents.analytics import vendor_scorecard
         risk = vendor_scorecard(supplier, prior=risk, strength=6)["posterior_risk"]
         routes.append({
@@ -175,6 +190,7 @@ def quote_routes(world, vendor, quantity, unit_price):
             "source_mode": source_mode,
             "lead_days": lead_days, "late_probability": risk,
             "source_prediction_days": round(source_days, 2),
+            "damage_probability":round(damage,6), "risk_features":inputs, "risk_model":"Logistic Regression · skenario sintetis",
             "fixed_freight": round(unit_price * service["fixed_rate"], 4),
             "unit_freight": round(unit_price * service["unit_rate"], 4),
             "domain_transfer": True,
@@ -260,7 +276,7 @@ def allocate_orders(offers, quantity, budget, deadline_days, risk_weight=.15, co
                 for count in range(1, min(shipment_capacity, quantity - filled) + 1):
                     goods = round(offer["price"] * count, 2)
                     freight, cost, tax, invoice = _shipment_costs(goods, route, count)
-                    risk_cost = goods * route["late_probability"] * risk_weight
+                    risk_cost = goods * (route["late_probability"] * risk_weight + route.get("damage_probability",0))
                     for allocation in allocations:
                         total = round(allocation.invoice + invoice, 4)
                         landed_cost = round(allocation.landed_cost + cost, 4)

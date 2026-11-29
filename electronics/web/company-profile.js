@@ -12,6 +12,14 @@ if (companyPath === '/biz/') companyViews.set('#keuangan', {
   tab: 'finance', private: true, title: 'Keuangan BIZ',
   description: 'Laporan laba rugi, neraca, arus kas, dan pencatatan pajak PT. Biz Indonesia Market.',
 });
+if (companyPath === '/biz/') companyViews.set('#pengadaan', {
+  tab: 'procurement', title: 'Pengadaan elektronik',
+  description: 'Bandingkan stok dan harga dasar setiap model dari pemasok BIZ.',
+});
+if (companyPath === '/biz/') companyViews.set('#rencana-pengadaan', {
+  tab: 'procurement-plans', private: true, title: 'Rencana Sebelum Beli',
+  description: 'Telusuri kebutuhan, penawaran, dan pertimbangan Keuangan sebelum pesanan diterbitkan.',
+});
 const story = $('profil');
 const storyHeading = story.querySelector('h1');
 const operations = $('company-operations');
@@ -32,6 +40,10 @@ function renderOperations() {
 
 function renderProfileMetrics() {
   if (!profileMetrics) return;
+  if(world.visual_only){
+    profileMetrics.querySelector('dl').innerHTML='<div><dt>Layanan perusahaan</dt><dd>'+(world.company_availability?.[companyName]===false?'Offline':'Online')+'</dd></div><div><dt>Data operasional</dt><dd>Akses akun perusahaan</dd></div>';
+    profileMetrics.hidden=false;return;
+  }
   const carrier = carriers[companyName];
   const supplier = world.suppliers?.[companyName];
   const catalogue = companyProducts(companyName);
@@ -115,10 +127,11 @@ function showCompanyView(moveFocus = false) {
   else window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
-if (location.pathname !== companyPath) {
+const canonicalPath = document.body.dataset.siteRoot ?? companyPath;
+if (location.pathname !== canonicalPath) {
   const legacyDashboard = location.pathname.replace(/\/$/, '').endsWith('/dashboard');
   const hash = legacyDashboard && (!location.hash || location.hash === '#profil') ? '#ringkasan' : location.hash;
-  history.replaceState(history.state, '', companyPath + location.search + hash);
+  history.replaceState(history.state, '', canonicalPath + location.search + hash);
 }
 
 if (storyHeading) storyHeading.tabIndex = -1;

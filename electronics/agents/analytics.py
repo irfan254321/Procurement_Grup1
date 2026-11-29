@@ -4,12 +4,18 @@ from finance import VAT_RATE
 from .availability import held_partner
 
 
-def observe_demand(product, day, units):
+def observe_demand(product, day, units, sold=None):
     if units <= 0:
         return
     days = product.setdefault("demand_observations", {})
     key = str(day)
     days[key] = days.get(key, 0) + units
+    if sold is not None:
+        dataset = product.setdefault("demand_dataset", {})
+        row = dataset.setdefault(key, {"requested": 0, "sold": 0, "unfilled": 0})
+        row["requested"] += units
+        row["sold"] += sold
+        row["unfilled"] += units - sold
     for key in list(days):
         if int(key) < day - 29:
             del days[key]
@@ -28,8 +34,12 @@ def forecast_demand(product, day, lead_days=1):
             variance = .7 * (variance + .3 * delta**2)
     lead_days = max(1, min(12, lead_days))
     safety = ceil(1.65 * sqrt(variance * lead_days))
-    return {"product": product["name"], "daily_ewma": round(average, 3), "forecast_3_days": round(average*3, 3),
-            "safety_stock": safety, "dynamic_rop": max(3, ceil(average*lead_days)+safety),
+    from predictive import demand_prediction
+    predicted=demand_prediction(product,day)
+    use_model=predicted is not None
+    demand=predicted if use_model else average
+    return {"method":"Gradient Boosting Regressor" if use_model else "EWMA · riwayat belum cukup","source":"simulation", "product": product["name"], "daily_ewma": round(average, 3), "forecast_3_days": round(demand*3, 3),
+            "safety_stock": safety, "dynamic_rop": max(3, ceil(demand*lead_days)+safety),
             "lead_days": lead_days, "observation_days": len(rows)}
 
 
@@ -71,13 +81,15 @@ def procurement_outputs(world, case, history):
         status = order.get("status", "planned")
         carrier = route.get("carrier")
         lots.append({"order_key": order.get("id", f"lot-{index}"), "vendor": order["vendor"],
+                     "product": case.get("product"), "product_label": case.get("product_label"),
                      "carrier": carrier, "service": route.get("name"), "units": order["quantity"],
                      "dispatch_day": dispatch, "eta_day": eta, "deadline_day": order.get("deadline_day", deadline),
                      "distance": route.get("distance"), "delivery_route": [name for name in
                          (carrier, order["vendor"], "Gudang BIZ") if name],
                      "gps_iot_status": f"Menunggu {blocked} online" if blocked and status in {"reserved","packing"} else
                          "Dalam perjalanan" if status=="shipping" else
-                         "Tiba di Gudang BIZ" if status in {"inspected","invoice_hold","corrected","paid"} else "Menunggu armada",
+                         "Tiba di Gudang BIZ" if status in {"inspected","invoice_hold","corrected","paid"} else
+                         "Estimasi sebelum persetujuan" if not case.get("batch_id") else "Menunggu armada",
                      "invoice_status": status})
     total = lambda key: round(sum(order.get(key, 0) for order in orders), 4)
     cost = case.get("planned_money") or {key: total(key) for key in ("goods_cost","freight","vat","invoice")}
@@ -87,7 +99,8 @@ def procurement_outputs(world, case, history):
     damaged = sum(order.get("damaged_quantity", 0) for order in orders)
     paid = sum(order.get("status") == "paid" for order in orders)
     return {
-        "purchase_plan": {"product": case.get("product"), "requested_units": quantity, "allocated_units": allocated,
+        "purchase_plan": {"product": case.get("product"), "product_label": case.get("product_label"),
+                          "requested_units": quantity, "allocated_units": allocated,
                           **cost, "vat_rate": VAT_RATE, "currency": "IDR", "rupiah_multiplier": 10000,
                           "formula": "C = Σ(q × harga satuan); faktur PO = C + ongkir + PPN"},
         "supplier_allocation": {"source_system": "Oracle SCM · Vendor (simulasi)",

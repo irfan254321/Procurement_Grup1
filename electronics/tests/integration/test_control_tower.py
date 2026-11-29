@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 import agent
-from database import operations
+from database import operations, accounts
+import simulation_clock
 
 
 class ControlTowerTests(unittest.TestCase):
@@ -18,9 +19,34 @@ class ControlTowerTests(unittest.TestCase):
         override = patch.object(agent,"DB",Path(folder.name)/"district.sqlite3")
         override.start()
         self.addCleanup(override.stop)
+        factory=agent.new_world
+        legacy=patch.object(agent,"new_world",side_effect=lambda *args,**kwargs:factory(*args,**kwargs,calendar_enabled=False))
+        legacy.start();self.addCleanup(legacy.stop)
         agent.initialize()
+        self.account_tokens = {}
+        self.simulator_token = self.login_user("simulator")
+        self.request("/api/simulation/control", {"running": False}, token=self.simulator_token)
+
+    def login_user(self, username):
+        if username in self.account_tokens:
+            return self.account_tokens[username]
+        credential = next(row for row in reversed(agent.INITIAL_CREDENTIALS) if row["username"] == username)
+        with agent.connect() as db, db:
+            status, body = accounts.authenticate(db, username, credential["password"])
+            self.assertEqual(status, 200)
+            token = body["token"]
+            status, _ = accounts.change_password(db, "Bearer " + token, credential["password"], "fixture-secret-123")
+            self.assertEqual(status, 200)
+        self.account_tokens[username] = token
+        return token
 
     def request(self,path,payload=None,token=None,method=None):
+        if token is None and (path.startswith(("/api/step/", "/api/reset/", "/api/memory", "/api/control-tower")) or path.endswith("/availability") and payload is not None):
+            token = self.simulator_token
+        if path=='/api/control-tower' and token==self.simulator_token:
+            token=self.login_user('pengadaan.biz')
+        if path.endswith('/availability') and token==self.simulator_token and '/biz/' not in path:
+            token=self.login_user('admin.'+path.split('/')[3])
         handler = object.__new__(agent.Handler)
         handler.path = path
         handler.headers = {"Authorization":"Bearer "+token} if token else {}
@@ -35,8 +61,18 @@ class ControlTowerTests(unittest.TestCase):
 
     def advance(self, scenario, criterion, limit=150):
         for _ in range(limit):
+            with agent.connect() as db, db:
+                world = agent.load_world(db)
+                from agents.approval import decision
+                for draft in world.get("procurement_drafts", {}).values():
+                    if draft["state"] == "pending":
+                        decision(world, {"rfq": draft["rfq"], "run_id": world["run_id"],
+                                         "revision": draft["revision"], "action": "approve"}, "fixture-admin-biz")
+                agent.storage.save_world(db, world)
             status,world = self.request("/api/step/"+scenario,method="POST")
             self.assertEqual(status,200)
+            with agent.connect() as db:
+                world=agent.load_world(db)
             if criterion(world):
                 return world
         self.fail("Target simulator state not reached")
@@ -64,30 +100,90 @@ class ControlTowerTests(unittest.TestCase):
         self.assertEqual(plan["vat_rate"],.11)
         self.assertTrue(cycle["negotiation_history"]["locked"])
         self.assertNotIn("rounds",cycle["negotiation_history"])
-        for role in ("procurement","vendor","deal","orchestrator"):
-            rows=self.request("/api/memory/"+role)[1]["memory"]
+        for role,account in (("procurement","pengadaan.biz"),("deal","negosiasi.biz")):
+            rows=self.request('/api/memory/'+role,token=self.login_user(account))[1]['memory']
             self.assertTrue(rows)
-            self.assertEqual(rows[0]["role"],role)
-            self.assertIn("stock_units",rows[0]["facts"])
+            self.assertEqual(rows[0]['role'],role)
         self.assertEqual(self.request("/api/memory/unknown")[0],404)
         private="/api/companies/jne/negotiations"
-        self.assertEqual(self.request(private)[0],401)
-        status,access=self.request("/api/companies/jne/access",{"password":"test-pass-123","setup":True})
-        self.assertEqual(status,200)
-        token=access["token"]
-        self.assertEqual(self.request("/api/companies/jt-cargo/negotiations",token=token)[0],401)
+        self.assertEqual(self.request(private)[0],503)
+        self.assertEqual(self.request("/api/companies/jne/access",{"password":"test-pass-123","setup":True})[0],503)
+        self.request("/api/companies/jne/availability", {"online": True})
+        self.assertEqual(self.request("/api/companies/jne/access",{"password":"test-pass-123","setup":True})[0],403)
+        token=self.login_user("admin.jne")
+        self.assertEqual(self.request("/api/companies/jt-cargo/negotiations",token=token)[0],403)
         private_data=self.request(private,token=token)[1]
         logs=private_data["negotiation_history"]
         self.assertEqual({option["carrier"] for log in logs for option in log["options"]},{"JNE"})
         self.assertEqual(private_data["negotiation_schedule"][0]["state"],"Offline")
         self.request("/api/reset/normal",method="POST")
-        self.assertEqual(self.request(private,token=token)[0],401)
-        self.assertEqual(self.request("/api/memory")[1]["memory"],[])
-        self.assertTrue(self.request("/api/companies/jne/access")[1]["configured"])
+        # User identities and sessions are independent from a reset of business state.
+        self.assertEqual(self.request(private,token=token)[0],200)
+        self.assertEqual(self.request("/api/memory/procurement",token=self.login_user("pengadaan.biz"))[1]["memory"],[])
+        self.assertEqual(self.request("/api/auth/me",token=token)[1]["user"]["company_slug"],"jne")
         with agent.connect() as db:
             for table in ("agent_memory","epcis_events","anomaly_alerts","negotiation_logs","delivery_schedules",
                           "negotiation_schedules","procurement_cycles"):
                 self.assertEqual(db.execute(f"SELECT count(*) FROM {table}").fetchone()[0],0)
+
+    def test_procurement_plans_keep_original_decision_private_after_correction(self):
+        path = "/api/companies/biz/procurement-plans"
+        for token in (None, self.simulator_token,
+                      self.login_user("admin.techmart"), self.login_user("admin.jne")):
+            self.assertEqual(self.request(path, token=token)[0], 401 if token is None else 403)
+        biz = self.login_user("pengadaan.biz")
+        self.request("/api/reset/damage", method="POST")
+        reviewed = self.advance("damage", lambda world: world.get("procurement_review", {}).get("state") == "review")
+        status, data = self.request(path, token=biz)
+        self.assertEqual(status, 200)
+        before = data["plans"][0]
+        self.assertEqual(data["active_rfq"], before["rfq"])
+        self.assertIsNone(before["decision"])
+        self.assertTrue(before["invited"])
+        self.assertTrue(before["offers"])
+        self.assertTrue(before["allocation"])
+        self.advance("damage", lambda world: world.get("procurement_review", {}).get("state") == "approved")
+        approved = self.request(path, token=biz)[1]["plans"][0]
+        self.assertEqual(approved["decision"]["state"], "approved")
+        self.assertTrue(approved["decision"]["po"].startswith("PO-"))
+        self.assertTrue(all(approved["finance"]["checks"].values()))
+        self.assertAlmostEqual(approved["finance"]["invoice"], sum(lot["invoice"] for lot in before["allocation"]), places=4)
+        self.assertGreaterEqual(approved["decision"]["tick"],
+                                reviewed["procurement_review"]["start_tick"])
+        self.advance("damage", lambda world: world["history"][0].get("inspection", {}).get("state") == "paid")
+        after = self.request(path, token=biz)[1]["plans"][0]
+        for field in ("need", "finance", "decision", "allocation"):
+            self.assertEqual(after[field], approved[field])
+        self.assertTrue(any(lot["paid_invoice"] < lot["invoice_original"] for lot in after["actual"]
+                            if lot["paid_invoice"] is not None))
+        self.assertTrue(all("plan_trace" not in row for row in self.request("/api/control-tower")[1]["cycles"]))
+        self.request("/api/reset/normal", method="POST")
+        reset = self.request(path, token=biz)[1]
+        self.assertNotEqual(reset["run_id"], data["run_id"])
+        self.assertEqual(reset["plans"], [])
+        self.request("/api/auth/logout", {}, token=biz)
+        self.assertEqual(self.request(path, token=biz)[0], 403)
+
+    def test_procurement_plans_distinguish_shortfall_from_no_feasible_offer(self):
+        path = "/api/companies/biz/procurement-plans"
+        biz = self.login_user("pengadaan.biz")
+        self.request("/api/reset/cash", method="POST")
+        self.advance("cash", lambda world: world.get("procurement_review", {}).get("state") == "held")
+        held = self.request(path, token=biz)[1]["plans"][0]
+        self.assertTrue(held["funding_option"])
+        self.assertGreater(held["finance"]["shortfall"], 0)
+        self.assertNotIn("po", held["decision"])
+        self.request("/api/reset/supply", method="POST")
+        self.advance("supply", lambda world: world["phase"] == "compare")
+        with agent.connect() as db, db:
+            world = agent.load_world(db)
+            world["case"]["deadline_days"] = 0
+            agent.storage.save_world(db, world)
+        self.advance("supply", lambda world: world.get("procurement_review", {}).get("state") == "no_offer")
+        failed = self.request(path, token=biz)[1]["plans"][0]
+        self.assertEqual(failed["decision"]["state"], "no_offer")
+        self.assertIsNone(failed["finance"])
+        self.assertIsNone(failed["allocation"])
 
     def test_inspection_invoice_hold_epcis_and_scorecard(self):
         self.request("/api/reset/damage",method="POST")

@@ -19,6 +19,15 @@ class DecisionContext:
         self.predict = predict
         self.model_name = model_name
         self.recalled = recalled
+        self._predictions = {}
+        self._predict = predict
+        self.predict = self._cached_predict
+
+    def _cached_predict(self, role, vector):
+        key = (role, tuple(vector))
+        if key not in self._predictions:
+            self._predictions[key] = self._predict(role, vector)
+        return self._predictions[key]
 
     def record(self, world, role, title, detail, *, vector=None):
         event = {"tick": world["tick"], "role": role, "title": title, "detail": detail}

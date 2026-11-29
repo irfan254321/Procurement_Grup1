@@ -8,6 +8,11 @@ def connect(path):
 
 
 def create_schema(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS procurement_approval_audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT, rfq TEXT, revision INTEGER,
+        actor TEXT, action TEXT, tick INTEGER, day INTEGER, payload TEXT)""")
+    db.execute("CREATE TABLE IF NOT EXISTS daily_demand (run_id TEXT, day INTEGER, sku TEXT, payload TEXT, PRIMARY KEY(run_id,day,sku))")
+    db.execute("CREATE TABLE IF NOT EXISTS demand_events (run_id TEXT, tick INTEGER, sku TEXT, kind TEXT, customer INTEGER, payload TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS world (id INTEGER PRIMARY KEY CHECK(id=1), state TEXT)")
     db.execute("""CREATE TABLE IF NOT EXISTS agent_memory (
         role TEXT, tick INTEGER, day INTEGER, subject TEXT, facts TEXT, decision TEXT, reason TEXT,
@@ -37,7 +42,7 @@ def create_schema(db):
 
 def clear_scenario(db):
     for table in ("agent_memory", "epcis_events", "negotiation_logs", "delivery_schedules", "negotiation_schedules",
-                  "procurement_cycles", "anomaly_alerts", "company_sessions"):
+                  "procurement_cycles", "anomaly_alerts", "company_sessions", "daily_demand", "demand_events"):
         db.execute(f"DELETE FROM {table}")
 
 
@@ -46,4 +51,10 @@ def read_world(db):
 
 
 def save_world(db, world):
+    if "calendar" in world:
+        run=world.get("run_id", "legacy")
+        for row in world.get("daily_demand",{}).values():
+            db.execute("INSERT OR REPLACE INTO daily_demand VALUES (?,?,?,?)",(run,row["day"],row["sku"],json.dumps(row)))
+        for event in world.pop("demand_events",[]):
+            db.execute("INSERT INTO demand_events VALUES (?,?,?,?,?,?)",(run,event["tick"],event["sku"],event["kind"],event.get("customer"),json.dumps(event)))
     db.execute("INSERT OR REPLACE INTO world (id,state) VALUES (1,?)", (json.dumps(world),))

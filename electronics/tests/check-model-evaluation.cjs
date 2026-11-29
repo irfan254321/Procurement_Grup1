@@ -1,0 +1,13 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
+const source=fs.readFileSync(path.join(__dirname,'../web/app.js'),'utf8');
+const nodes=new Map(),get=id=>{if(!nodes.has(id))nodes.set(id,{innerHTML:'',hidden:false});return nodes.get(id);};
+const context=vm.createContext({$:get,esc:String,amount:n=>Number(n).toFixed(2),percent:n=>(100*n).toFixed(2)+'%',models:{roles:{stock:['Stock','Periksa stok']},benchmark:{agents:{stock:{main:'SVM',selected:['SVM'],baseline:.60,baseline_test_balanced:.5,candidates:{SVM:{train:.75,validation:.71,balanced:.7,accuracy:.99}}}}},predictive_models:{tasks:{demand:{algorithm:'GradientBoostingRegressor',metric:'MAE',train:1.2,validation:1.4,test:1.5,test_mean7_mae:1.8},damage:{algorithm:'LogisticRegression',metric:'balanced_accuracy',train:.68,validation:.62,test:.61,baseline_test_balanced:.5}}}}});
+vm.runInContext(source.slice(source.indexOf('function evaluationValue('),source.indexOf('function controlSession(')),context);
+context.benchmark();const html=get('benchmark').innerHTML;
+assert.match(html,/Latih/);assert.match(html,/1.50 unit/);assert.match(html,/62.00%/);assert.match(html,/61.00%/);assert.match(html,/70.00%/);
+assert.doesNotMatch(html,/99.00%/,'Rule table must display test balanced accuracy, never ordinary test accuracy');
+assert.doesNotMatch(html,/60.00%/,'Majority class frequency must not masquerade as training performance');
+assert.match(html,/Benchmark meniru aturan bisnis/);assert.match(html,/Skor 100%/);assert.match(html,/bukan skor training/);assert.match(html,/Celah latih/);
+assert.equal(context.evaluationValue(undefined,'balanced_accuracy'),'—');assert.equal(context.evaluationGap(undefined,.5,'balanced_accuracy'),'Belum tersedia');
+assert.equal(context.evaluationGap(.75,.71,'balanced_accuracy'),'+4.00 poin');assert.equal(context.evaluationGap(1.2,1.4,'MAE'),'+0.20 unit');
+console.log('Checked consistent split metrics, MAE units, percent formatting, honest missing values, baseline explanation and separated rule benchmark.');

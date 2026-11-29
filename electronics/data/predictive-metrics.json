@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "source": "synthetic electronics scenarios",
+  "seeds": {
+    "train": 441,
+    "validation": 442,
+    "test": 443
+  },
+  "sources_retained": [
+    "spend_analysis_dataset.csv",
+    "SCMS_Delivery_History_Dataset.csv"
+  ],
+  "note": "Public datasets remain historical references/benchmarks. New outcomes are independent simulated draws; not validated on real electronics.",
+  "tasks": {
+    "demand": {
+      "algorithm": "GradientBoostingRegressor",
+      "metric": "MAE",
+      "validation": 1.8907191530635172,
+      "test": 1.8518309083123576,
+      "test_mean7_mae": 1.8974217818148453,
+      "split_sizes": {
+        "train": 1557,
+        "validation": 1557,
+        "test": 1557
+      },
+      "train": 1.8997211612252851,
+      "train_mean7_mae": 2.0255069272410315,
+      "validation_mean7_mae": 1.9539407285072024
+    },
+    "late": {
+      "algorithm": "LogisticRegression",
+      "metric": "balanced_accuracy",
+      "threshold": 0.32,
+      "validation": 0.6815954360197818,
+      "test": 0.6684729748506322,
+      "split_sizes": {
+        "train": 3500,
+        "validation": 3500,
+        "test": 3500
+      },
+      "train": 0.6773583175526849,
+      "baseline_train_balanced": 0.5,
+      "baseline_validation_balanced": 0.5,
+      "baseline_test_balanced": 0.5
+    },
+    "damage": {
+      "algorithm": "LogisticRegression",
+      "metric": "balanced_accuracy",
+      "threshold": 0.1,
+      "validation": 0.6174445721081336,
+      "test": 0.6165389150943397,
+      "split_sizes": {
+        "train": 3500,
+        "validation": 3500,
+        "test": 3500
+      },
+      "train": 0.6683060043742328,
+      "baseline_train_balanced": 0.5,
+      "baseline_validation_balanced": 0.5,
+      "baseline_test_balanced": 0.5
+    },
+    "response": {
+      "algorithm": "KNeighborsClassifier",
+      "metric": "balanced_accuracy",
+      "threshold": 0.74,
+      "validation": 0.8311702814995767,
+      "test": 0.8210720651897123,
+      "split_sizes": {
+        "train": 3500,
+        "validation": 3500,
+        "test": 3500
+      },
+      "train": 0.8298637889568755,
+      "baseline_train_balanced": 0.5,
+      "baseline_validation_balanced": 0.5,
+      "baseline_test_balanced": 0.5
+    },
+    "priority": {
+      "algorithm": "SVC",
+      "metric": "balanced_accuracy",
+      "validation": 0.9733800244219959,
+      "test": 0.977450169757149,
+      "split_sizes": {
+        "train": 3500,
+        "validation": 3500,
+        "test": 3500
+      },
+      "train": 0.9788144493130146,
+      "baseline_train_balanced": 0.5,
+      "baseline_validation_balanced": 0.5,
+      "baseline_test_balanced": 0.5
+    }
+  },
+  "evaluation_note": "Frozen models; thresholds fixed from validation. Baseline majority class is chosen from training only. Synthetic scenario seeds differ but generator policy is shared; not an independent real-world test."
+}

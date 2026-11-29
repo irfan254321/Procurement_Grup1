@@ -238,12 +238,17 @@ export function createCharacter(options = {}) {
   block(carton, '#bc8351', 0, 0, 0, .37, .28, .28, .02, .82);
   block(carton, '#efd09c', 0, .139, 0, .068, .012, .28, .004);
   block(carton, '#efdbb4', -.073, .025, .14, .086, .055, .01, .005);
+  const laptop = group(handProps, 'Laptop tertutup');
+  block(laptop, '#394550', 0, -.025, 0, .47, .065, .31, .015);
+  block(laptop, '#526372', 0, .015, 0, .465, .025, .306, .012);
+  block(laptop, '#a7bbc2', .145, .029, .07, .09, .004, .037, .002);
   const paper = group(handProps, 'File folder');
   block(paper, '#b89259', 0, -.018, 0, .39, .04, .275, .014);
   block(paper, '#fff3d9', 0, .011, .009, .33, .025, .24, .008);
   for (const z of [-.054, -.015, .03]) block(paper, '#bac9b4', -.025, .025, z, .188, .004, .008, .002);
   handProps.visible = false;
   carton.visible = false;
+  laptop.visible = false;
   paper.visible = false;
 
   let lastTime;
@@ -259,7 +264,7 @@ export function createCharacter(options = {}) {
     const reading = seated && mode === 'read';
     const present = ['present', 'presentation', 'talk', 'inspect', 'scan', 'stamp', 'mail'].includes(mode);
     const payload = prop ?? (mode === 'carry' ? 'box' : mode === 'mail' || mode === 'stamp' ? 'paper' : null);
-    const carry = payload === 'box' || payload === 'paper';
+    const carry = payload === 'box' || payload === 'paper' || payload === 'laptop';
     const beat = reducedMotion ? 0 : time * 10.7;
     const stride = reducedMotion ? 0 : Math.sin(beat) * strength;
     const gesture = reducedMotion ? 0 : Math.sin(time * 6.8) * strength;
@@ -295,6 +300,7 @@ export function createCharacter(options = {}) {
     for (const eye of eyeGroups) eye.scale.y = 1 - .92 * blink;
     handProps.visible = carry;
     carton.visible = payload === 'box';
+    laptop.visible = payload === 'laptop';
     paper.visible = payload === 'paper';
     briefcase.visible = options.briefcase !== false && !carry && !type && !wave && !present && !seated;
     briefcase.rotation.x = damp(briefcase.rotation.x, walk ? .37 * stride : .05 * breathing);
@@ -307,7 +313,7 @@ export function createCharacter(options = {}) {
     hands: {left: left.wrist, right: right.wrist},
     rig: {leftArm: left, rightArm: right, leftLeg, rightLeg},
     briefcase,
-    props: {box: carton, paper},
+    props: {box: carton, paper, laptop},
     animate,
     dispose() {
       root.removeFromParent();

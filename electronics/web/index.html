@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BIZ District · Simulasi pengadaan elektronik</title><link href="/style.css" rel="stylesheet"><link href="/scenes.css" rel="stylesheet"></head>
-<body><header><div class="brand"><span class="diamond"></span><div><strong>BIZ District</strong><small>PT. Biz Indonesia Market</small></div></div><nav aria-label="Navigasi utama"><button class="tab active" data-tab="world" aria-pressed="true">Dunia</button><button class="tab" data-tab="models">Model agen</button><button class="tab" data-tab="control-tower">Control Tower</button></nav><span class="status" id="clock">Giliran 0</span></header>
+<title>BIZ District · Simulasi pengadaan elektronik</title><link href="/style.css" rel="stylesheet"><link href="/scenes.css" rel="stylesheet"><link href="/procurement-plans.css" rel="stylesheet"><link href="/workspace.css" rel="stylesheet"><link href="/unified-login.css" rel="stylesheet"></head>
+<body><header><div class="brand"><span class="diamond"></span><div><strong>BIZ District</strong><small>PT. Biz Indonesia Market</small></div></div><nav aria-label="Navigasi utama"><button class="tab active" data-tab="world" aria-pressed="true">Dunia</button><button class="tab" data-tab="models">Model agen</button></nav><span class="status" id="clock">Giliran 0</span></header>
 <main><div id="world">
 <section class="intro">
   <div>
@@ -9,17 +9,6 @@
     <p>Kelola toko, gudang, dan pengadaan dalam satu dunia simulasi.</p>
     <p id="scenario-current"></p>
   </div>
-  <label>Mode saat mulai ulang
-    <select id="scenario">
-      <option value="auto" selected>Otomatis · awal acak</option>
-      <option value="healthy">Stok banyak · kas sehat</option>
-      <option value="stock">Stok kosong → restok</option>
-      <option value="cash">Stok kosong → kas ditahan</option>
-      <option value="damage">Barang rusak → koreksi faktur</option>
-      <option value="supply">Permintaan naik → pasokan terbatas</option>
-      <option value="normal">Hari penjualan biasa</option>
-    </select>
-  </label>
 </section>
 <div class="layout"><section class="world-card"><div class="maphead">
   <div>
@@ -43,14 +32,14 @@
   <canvas id="scene" width="2000" height="1000" aria-label="Distrik 3D BIZ, pemasok, dan terminal logistik"></canvas>
   <div id="markers"></div>
   <div id="biz-tower-marker" hidden>
-    <button id="biz-tower-badge" type="button" aria-expanded="false" aria-controls="biz-tower-floors">PT. Biz Indonesia Market <span aria-hidden="true">⌄</span></button>
+    <button id="biz-tower-badge" type="button" aria-expanded="false" aria-controls="biz-tower-floors">PT. Biz Indonesia Market <span id="director-notice-map" class="director-notice" hidden></span> <span class="biz-tower-chevron" aria-hidden="true">⌄</span></button>
     <div id="biz-tower-floors" aria-label="Lantai PT. Biz Indonesia Market" hidden>
-      <button type="button" data-floor="deal"><strong>L6</strong> Negosiasi</button>
-      <button type="button" data-floor="procurement"><strong>L5</strong> Pengadaan</button>
-      <button type="button" data-floor="finance"><strong>L4</strong> Keuangan</button>
-      <button type="button" data-floor="stock"><strong>L3</strong> Gudang BIZ</button>
-      <button type="button" data-floor="seller"><strong>L2</strong> BIZ Store</button>
-      <button type="button" data-floor="buyer"><strong>L1</strong> Pelanggan</button>
+      <button type="button" data-floor="director"><strong>L6</strong> Ruang Direktur <span id="director-notice-floor" class="director-notice" hidden></span></button>
+      <button type="button" data-floor="deal"><strong>L5</strong> Negosiasi</button>
+      <button type="button" data-floor="procurement"><strong>L4</strong> Pengadaan</button>
+      <button type="button" data-floor="finance"><strong>L3</strong> Keuangan</button>
+      <button type="button" data-floor="stock"><strong>L2</strong> Gudang BIZ</button>
+      <button type="button" data-floor="seller"><strong>L1</strong> BIZ Store</button>
     </div>
   </div>
   <div id="live-scene" hidden></div>
@@ -73,19 +62,30 @@
     </div>
   </section>
   <div class="floor-layout" id="company-room">
-    <div class="floor-scene"><div id="floor-drawing"></div><div id="floor-showroom" hidden></div><div id="floor-activity"></div><div id="floor-facts"></div></div>
+    <div class="floor-scene"><div id="floor-drawing"></div><div id="floor-showroom" hidden></div>
+      <div id="floor-plan-tools" class="floor-plan-tools" hidden>
+        <button type="button" id="floor-plan-button">Buka rencana <span id="director-notice-board" class="director-notice" hidden></span></button>
+        <button type="button" id="floor-plan-replay" hidden>Putar ulang diskusi</button>
+        <p id="floor-plan-activity"></p>
+      </div>
+      <div id="floor-activity"></div><div id="floor-facts"></div></div>
     <div class="floor-directory"><div id="floor-agent"></div><h3 id="floor-roster-title">Orang di ruangan</h3><div id="floor-roster"></div><div id="floor-person"></div></div>
   </div>
 </section>
-<div class="controls"><button id="play" class="primary">▶ Putar dunia</button><button id="step">Giliran berikutnya</button><label class="pace">Jeda <select id="pace"><option value="1000">1 detik</option><option value="1500" selected>1,5 detik</option><option value="2000">2 detik</option></select></label><button id="reset" class="quiet">Mulai ulang skenario</button><a class="character-preview-link" href="/character-studio">Studio karakter 3D</a></div><p id="error" role="alert"></p></section>
-<aside>
-  <section class="card" id="inspector" aria-live="polite"></section>
-  <section class="card"><h2>Rak penjualan</h2><div id="shelves"></div></section>
-  <section class="card" id="restock-holds" hidden><h2>Restok menunggu dana</h2><div id="restock-hold-lines"></div></section>
-  <section class="card"><h2>Pelanggan toko</h2><div id="customers" aria-live="polite"></div></section>
-</aside></div>
-<section class="card supplier-section" id="supplier-section" hidden aria-labelledby="supplier-title"><div class="supplier-heading"><div><h2 id="supplier-title">Pasokan &amp; pengiriman</h2><p id="supplier-context"></p></div><span id="supplier-day"></span></div><div id="supplier-list" class="supplier-list"></div><div id="supply-orders" class="supply-orders"></div></section>
-<section class="card journal"><h2>Riwayat dunia</h2><ol id="history"></ol></section></div>
+<p id="error" role="alert"></p></section></div>
+<div class="district-bottom-grid"><section class="card journal"><h2>Aktivitas terbaru</h2><ol id="history"></ol><button type="button" id="history-more">Lihat aktivitas lainnya</button></section><section class="card runtime-card"><div class="runtime-heading"><h2>Kontrol simulasi</h2><span id="runtime-status" role="status">Memuat status…</span></div><p>Atur skenario, kecepatan, dan giliran dunia.</p><div class="runtime-setup">  <label>Mode saat mulai ulang
+    <select id="scenario">
+      <option value="auto" selected>Otomatis · awal acak</option>
+      <option value="healthy">Stok banyak · kas sehat</option>
+      <option value="stock">Stok kosong → restok</option>
+      <option value="cash">Stok kosong → kas ditahan</option>
+      <option value="damage">Barang rusak → koreksi faktur</option>
+      <option value="supply">Permintaan naik → pasokan terbatas</option>
+      <option value="normal">Hari penjualan biasa</option>
+    </select>
+
+  </label>
+<button type="button" id="demo-controls-open">Akses kontrol</button></div><div id="simulation-settings" class="simulation-settings"><button hidden id="play" class="primary">▶ Putar dunia</button><button hidden id="step">Giliran berikutnya</button><button id="demo-toggle" type="button">Jeda dunia</button><button id="demo-step" type="button">Satu giliran demo</button><label class="pace">Kecepatan <select id="pace"><option value="1000">2× · 1 detik</option><option value="1500">1,3× · 1,5 detik</option><option value="2000" selected>1× · 2 detik</option></select></label><button id="reset" class="quiet">Mulai ulang skenario</button></div></section></div></div>
 <section id="models" hidden><div class="intro"><div><h1>Model agen</h1><p>Evaluasi keputusan agen dan perkiraan pengiriman pemasok.</p></div></div><div id="benchmark"></div><section id="supplier-benchmark" class="card supplier-section" hidden></section></section>
 <section id="control-tower" hidden>
   <div class="intro"><div><h1>Control Tower</h1><p>Rencana pengadaan, pelacakan kiriman, dan memori keputusan agen.</p></div></div>
@@ -99,4 +99,43 @@
   <section class="tower-view" id="tower-memory" hidden><label>Agen <select id="tower-memory-role"></select></label><div id="tower-memory-list"></div></section>
   <p id="tower-error" role="status"></p>
 </section>
-</main><script defer src="/format.js"></script><script defer src="/app.js"></script><script defer src="/scenes.js"></script><script defer src="/room-jobs.js"></script><script defer src="/company-dashboard.js"></script><script defer src="/interiors.js"></script><script defer src="/control-tower.js"></script></body></html>
+</main>
+<dialog id="agent-task-dialog" class="agent-task-dialog" aria-labelledby="agent-task-title"><div class="agent-task-header"><div><p id="agent-task-kicker">TUGAS AGEN</p><h2 id="agent-task-title">Agent</h2></div><button id="agent-task-close" type="button" aria-label="Tutup tugas agen">Tutup ×</button></div><p id="agent-task-company"></p><div id="agent-task-content"></div></dialog><dialog id="booth-catalogue" class="booth-catalogue" aria-labelledby="booth-catalogue-title"><div class="booth-catalogue-header"><div><p>KATALOG BIZ STORE</p><h2 id="booth-catalogue-title">Booth produk</h2></div><button type="button" id="booth-catalogue-close">Tutup ×</button></div><p id="booth-catalogue-summary"></p><div id="booth-catalogue-products"></div><a class="booth-catalogue-link" href="/biz/#katalog">Lihat katalog BIZ lengkap ↗</a></dialog><dialog id="demo-controls" class="demo-controls" aria-labelledby="demo-controls-title">
+  <div class="demo-controls-heading"><h2 id="demo-controls-title">Pengaturan simulasi</h2><button type="button" id="demo-controls-close" autofocus>Tutup</button></div>
+  <p>Masuk sebagai Admin Simulator untuk mulai ulang skenario, menjeda dunia, atau menjalankan satu giliran.</p>
+  <p id="demo-message" role="status"></p>
+  <form id="demo-login">
+    <label>Username<input name="username" value="simulator" autocomplete="username" required></label>
+    <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+    <label id="demo-new-password-label" hidden>Password baru<input name="new_password" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label>
+    <button type="submit" id="demo-login-submit">Masuk &amp; lanjutkan</button>
+  </form>
+  <div id="demo-session" hidden><a class="character-preview-link" href="/character-studio">Diagnostik · Studio karakter</a><p id="demo-session-status"></p><button type="button" id="demo-logout">Keluar dari kontrol demo</button></div>
+
+</dialog>
+<dialog id="procurement-board" class="procurement-board" aria-labelledby="procurement-board-title">
+  <div class="procurement-board-header">
+    <h2 id="procurement-board-title">Rencana Sebelum Beli</h2>
+    <button type="button" id="procurement-board-close" autofocus>Tutup</button>
+  </div>
+  <p id="procurement-board-message" role="status"></p>
+  <form id="procurement-board-login" hidden>
+    <label>Nama pengguna <input name="username" value="direktur.biz" autocomplete="username" required></label>
+    <label>Kata sandi <input name="password" type="password" autocomplete="current-password" required></label>
+    <label hidden>Kata sandi baru <input name="new_password" type="password" autocomplete="new-password"></label>
+    <button type="submit">Login Direktur BIZ</button>
+  </form>
+  <div id="procurement-board-data" hidden></div>
+  <button type="button" id="procurement-board-lock" hidden>Kunci papan</button>
+</dialog>
+<script defer src="/format.js"></script><script defer src="/unified-login.js"></script><script defer src="/app.js"></script><script defer src="/scenes.js"></script><script defer src="/room-jobs.js"></script><script defer src="/company-dashboard.js"></script><script defer src="/procurement-plans.js"></script><script defer src="/floor-workspace.js"></script><script defer src="/director-workspace.js"></script><script defer src="/interiors.js"></script><script defer src="/control-tower.js"></script><dialog id="site-login" class="site-login" aria-labelledby="site-login-title">
+  <div class="site-login-heading"><div><p>AKSES PERUSAHAAN</p><h2 id="site-login-title">Masuk ke ruang kerja</h2></div><button type="button" id="site-login-close" aria-label="Tutup login">Tutup</button></div>
+  <p class="site-login-copy">Gunakan akun Anda. Ruang kerja ditentukan otomatis berdasarkan hak akses akun.</p>
+  <form id="site-login-form">
+    <label>Username<input name="username" autocomplete="username" required maxlength="120"></label>
+    <label>Password<input name="password" type="password" autocomplete="current-password" required maxlength="128"></label>
+    <label id="site-new-password" hidden>Password baru<input name="new_password" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label>
+    <p id="site-login-message" role="status"></p><button type="submit" class="site-login-submit">Masuk</button>
+  </form>
+</dialog>
+</body></html>

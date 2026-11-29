@@ -1,0 +1,27 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ruang kerja perusahaan</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/procurement-plans.css"><link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/unified-login.css"><link rel="stylesheet" href="/workspace-portal.css"></head><body data-workspace-portal="true">
+<aside class="portal-sidebar"><a id="portal-brand" class="portal-brand" href="/biz/"><span id="portal-monogram">BIZ</span><span><strong id="portal-company">BIZ District</strong><small>PORTAL INTERNAL</small></span></a><p class="portal-nav-label">RUANG KERJA ANDA</p><div id="portal-menu"><p class="portal-nav-note">Login untuk membuka menu sesuai akun Anda.</p></div><div class="portal-sidebar-bottom"><a id="portal-site-link" href="/biz/">Website perusahaan <span>↗</span></a><a id="portal-district-link" href="/">Distrik 3D <span>↗</span></a><p>Data privat · Akses sesuai akun</p></div></aside>
+<div class="portal-layout"><header class="portal-topbar"><div><span class="portal-online-dot"></span><span id="portal-context">Ruang kerja internal</span></div><div class="portal-account" id="portal-account" hidden><span id="portal-username"></span><button id="portal-refresh" type="button">↻ Segarkan</button><button id="portal-logout" type="button">Keluar ↗</button></div></header><main class="portal-main"><div class="portal-heading"><div><p id="portal-eyebrow">RUANG KERJA PERUSAHAAN</p><h1 id="portal-title">Selamat datang.</h1><p id="portal-description">Masuk untuk membuka ruang kerja sesuai hak akses Anda.</p></div><span class="portal-day" id="portal-day">Akses perusahaan</span></div><section id="portal-metrics" class="portal-metrics" aria-label="Ringkasan ruang kerja" hidden></section><section id="portal-locked" class="portal-locked"><div class="portal-lock-art" aria-hidden="true"><span>↗</span><i></i><i></i></div><p class="portal-nav-label">AKSES KHUSUS PERUSAHAAN</p><h2>Ruang kerja untuk<br>tim yang tepat.</h2><p id="portal-login-copy">Gunakan akun perusahaan ini untuk melanjutkan.</p><button id="portal-workspace-open" class="portal-login-button" type="button"><span>Login perusahaan</span><span aria-hidden="true">→</span></button></section><div id="portal-body"></div></main><footer class="portal-footer"><span id="portal-footer-name">BIZ District</span><span>Workspace · SQLite · Akses terbatas</span></footer></div><dialog id="procurement-board" class="procurement-board" aria-labelledby="procurement-board-title">
+  <div class="procurement-board-header">
+    <h2 id="procurement-board-title">Rencana Sebelum Beli</h2>
+    <button type="button" id="procurement-board-close" autofocus>Tutup</button>
+  </div>
+  <p id="procurement-board-message" role="status"></p>
+  <form id="procurement-board-login" hidden>
+    <label>Nama pengguna <input name="username" value="direktur.biz" autocomplete="username" required></label>
+    <label>Kata sandi <input name="password" type="password" autocomplete="current-password" required></label>
+    <label hidden>Kata sandi baru <input name="new_password" type="password" autocomplete="new-password"></label>
+    <button type="submit">Login Direktur BIZ</button>
+  </form>
+  <div id="procurement-board-data" hidden></div>
+  <button type="button" id="procurement-board-lock" hidden>Kunci papan</button>
+</dialog><script>let world=null;</script><script defer src="/format.js"></script><script defer src="/company-dashboard.js"></script><script defer src="/procurement-plans.js"></script><script defer src="/floor-workspace.js"></script><script defer src="/director-workspace.js"></script><script defer src="/unified-login.js"></script><script defer src="/workspace-portal.js"></script><dialog id="site-login" class="site-login" aria-labelledby="site-login-title">
+  <div class="site-login-heading"><div><p>AKSES PERUSAHAAN</p><h2 id="site-login-title">Masuk ke ruang kerja</h2></div><button type="button" id="site-login-close" aria-label="Tutup login">Tutup</button></div>
+  <p class="site-login-copy">Gunakan akun Anda. Ruang kerja ditentukan otomatis berdasarkan hak akses akun.</p>
+  <form id="site-login-form">
+    <label>Username<input name="username" autocomplete="username" required maxlength="120"></label>
+    <label>Password<input name="password" type="password" autocomplete="current-password" required maxlength="128"></label>
+    <label id="site-new-password" hidden>Password baru<input name="new_password" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label>
+    <p id="site-login-message" role="status"></p><button type="submit" class="site-login-submit">Masuk</button>
+  </form>
+</dialog>
+</body></html>

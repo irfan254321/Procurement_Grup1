@@ -6,17 +6,13 @@ from pathlib import Path
 from random import Random
 
 import joblib
-from catboost import CatBoostClassifier
-from scipy.optimize import linear_sum_assignment
-from sklearn.ensemble import ExtraTreesClassifier, RandomForestClassifier, GradientBoostingClassifier
+from sklearn.ensemble import GradientBoostingClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, balanced_accuracy_score
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
-from sklearn.tree import DecisionTreeClassifier
-from xgboost import XGBClassifier
 
 from domain import AGENTS, DATA, MODEL_VERSION, load_models, make_catalog, read_purchases, targets
 
@@ -25,17 +21,12 @@ SEED = 42
 
 def candidates():
     return {
-        "Decision Tree": DecisionTreeClassifier(max_depth=6, min_samples_leaf=12, random_state=SEED),
-        "Random Forest": RandomForestClassifier(n_estimators=80, max_depth=9, min_samples_leaf=5, random_state=SEED),
-        "Extra Trees": ExtraTreesClassifier(n_estimators=80, max_depth=10, min_samples_leaf=4, random_state=SEED),
         "Gradient Boosting": GradientBoostingClassifier(max_depth=3, random_state=SEED),
         "Logistic Regression": make_pipeline(StandardScaler(), LogisticRegression()),
-        "SVM": make_pipeline(StandardScaler(), SVC()),
         "KNN": make_pipeline(StandardScaler(), KNeighborsClassifier(n_neighbors=19)),
-        "CatBoost": CatBoostClassifier(iterations=120, depth=5, verbose=False, thread_count=2,
-                                       allow_writing_files=False, random_seed=SEED),
-        "XGBoost": XGBClassifier(n_estimators=100, max_depth=4, learning_rate=.1, n_jobs=2, random_state=SEED),
+        "SVM": make_pipeline(StandardScaler(), SVC()),
     }
+
 
 
 def examples(rows, seed):
@@ -72,19 +63,21 @@ def train():
                   key=lambda r: (r["PurchaseDate"], r["TransactionID"]))
     parts = (rows[:100], rows[100:123], rows[123:])
     train_set, validation, test = [examples(part, SEED+i) for i, part in enumerate(parts)]
-    names = list(candidates())
+    names = ["Gradient Boosting", "Logistic Regression", "KNN", "SVM"]
     metrics, fitted = {}, {}
     for role in AGENTS:
         metrics[role], fitted[role] = {}, {}
         x, y = train_set[role]
         vx, vy = validation[role]
         for name, model in candidates().items():
+            if name not in names:continue
             model.fit(x, y)
             pred = model.predict(vx)
-            metrics[role][name] = {"validation": float(balanced_accuracy_score(vy, pred))}
+            metrics[role][name] = {"validation": float(balanced_accuracy_score(vy, pred)), "train":float(balanced_accuracy_score(y,model.predict(x)))}
             fitted[role][name] = model
     weights = [[metrics[role][name]["validation"] for name in names] for role in AGENTS]
-    indices, choices = linear_sum_assignment(weights, maximize=True)
+    indices = list(range(len(AGENTS)))
+    choices = [max(range(len(names)), key=lambda i: weights[row][i]) for row in indices]
     output = {"model_version": MODEL_VERSION, "source_rows": [len(p) for p in parts], "scenarios_per_split": 1600,
               "source_sha256": sha256((DATA / "spend_analysis_dataset.csv").read_bytes()).hexdigest(),
               "agents": {}}
@@ -101,7 +94,7 @@ def train():
             metrics[role][name].update(accuracy=float(accuracy_score(ty, pred)),
                                        balanced=float(balanced_accuracy_score(ty, pred)))
         output["agents"][role] = {"main": main, "selected": selected, "candidates": metrics[role],
-                                   "baseline": max(sum(ty), len(ty)-sum(ty))/len(ty)}
+                                   "baseline": max(sum(ty), len(ty)-sum(ty))/len(ty), "metric":"balanced_accuracy", "baseline_test_balanced":float(balanced_accuracy_score(ty,[int(sum(train_set[role][1])>=len(train_set[role][1])/2)]*len(ty))), "evaluation_note":"Synthetic labels generated from explicit business rules; not evidence of real-world prediction."}
         active[role] = {name: fitted[role][name] for name in selected}
         print(role, main, round(metrics[role][main]["accuracy"] * 100, 2), flush=True)
     joblib.dump({"model_version": MODEL_VERSION, "agents": active}, DATA / "models.joblib", compress=3)

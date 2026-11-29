@@ -63,6 +63,7 @@ function createBatch(scene){
     for(const {color,cast,transforms} of groups.values()){
       const mesh=new THREE.InstancedMesh(cube,new THREE.MeshStandardMaterial({color,roughness:.84}),transforms.length);
       transforms.forEach((transform,index)=>mesh.setMatrixAt(index,transform));
+      mesh.userData.nightLamp=["#ffedaa","#83bdca"].includes(color);
       mesh.castShadow=cast;mesh.receiveShadow=true;
       mesh.computeBoundingSphere();
       scene.add(mesh);
@@ -120,6 +121,89 @@ export function makeDistrictVehicle(color='#bd425b',cargo=false){
     }
   }
   return vehicle;
+}
+
+// Reference-inspired twin green shells. Decoration only: no sign or hitbox.
+export function buildDecorativePavilion(scene){
+  const group=new THREE.Group();
+  // North of CloudSoft's parcel, across the perimeter road. All of the plaza
+  // stays outside asphalt and within the meadow, between the houses.
+  group.position.set(0,0,-25);group.userData.decorative=true;
+  const block=(x,y,z,w,h,d,color)=>solid(group,new THREE.BoxGeometry(w,h,d),color,x,y,z);
+  const cream='#edf0e5',white='#f8f9ef',glass='#385b55';
+  block(0,.03,0,14.4,.12,10.6,'#c7d0ab');
+  block(0,.16,-.2,13.3,.16,8.85,'#e0e3cc');
+  const drum=solid(group,new THREE.CylinderGeometry(1,1,2.15,64),glass,0,1.36,-.3);
+  drum.scale.set(5.75,1,3.62);
+  const base=solid(group,new THREE.CylinderGeometry(1,1,.16,64),cream,0,.36,-.3);
+  base.scale.set(6.05,1,3.85);
+  for(let i=0;i<22;i++){
+    const angle=2*Math.PI*i/22;
+    block(Math.cos(angle)*5.75,1.42,Math.sin(angle)*3.62-.3,.1,2.1,.1,cream);
+  }
+  function beam(from,to,radius=.09,color=white){
+    const start=new THREE.Vector3(...from),end=new THREE.Vector3(...to),delta=end.clone().sub(start);
+    const mesh=solid(group,new THREE.CylinderGeometry(radius,radius,delta.length(),9),color,0,0,0);
+    mesh.position.copy(start).add(end).multiplyScalar(.5);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),delta.normalize());
+  }
+  const radiusX=6.12,radiusZ=4.24,eave=2.83,rise=1.63,seam=.14;
+  const height=r=>eave+rise*Math.pow(Math.max(0,1-r*r),.7);
+  function shell(side,color){
+    const vertices=[],indices=[],rings=24,segments=48;
+    for(let ring=0;ring<=rings;ring++){
+      const r=ring/rings;
+      for(let segment=0;segment<=segments;segment++){
+        const angle=-Math.PI/2+Math.PI*segment/segments;
+        vertices.push(side*(seam+radiusX*r*Math.cos(angle)),height(r),radiusZ*r*Math.sin(angle)-.3);
+      }
+    }
+    for(let ring=0;ring<rings;ring++)for(let segment=0;segment<segments;segment++){
+      const a=ring*(segments+1)+segment,b=a+segments+1;
+      if(side>0)indices.push(a,a+1,b,b,a+1,b+1);
+      else indices.push(a,b,a+1,b,b+1,a+1);
+    }
+    const geometry=new THREE.BufferGeometry();
+    geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+    geometry.setIndex(indices);geometry.computeVertexNormals();
+    const mesh=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({color,roughness:.72,side:THREE.DoubleSide}));
+    mesh.userData.roofShell=true;
+    mesh.castShadow=true;mesh.receiveShadow=true;group.add(mesh);
+    const rim=Array.from({length:65},(_,i)=>{
+      const angle=-Math.PI/2+Math.PI*i/64;
+      return new THREE.Vector3(side*(seam+radiusX*Math.cos(angle)),eave,radiusZ*Math.sin(angle)-.3);
+    });
+    solid(group,new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rim),80,.065,8,false),cream,0,0,0);
+  }
+  shell(-1,'#59b59b');shell(1,'#34a58c');
+  // The raised white seam and paired ribs join the two curved roof leaves.
+  for(const x of [-.18,0,.18]){
+    const ridge=Array.from({length:49},(_,i)=>{
+      const z=-radiusZ+2*radiusZ*i/48;
+      return new THREE.Vector3(x,height(Math.abs(z)/radiusZ)+.035,z-.3);
+    });
+    solid(group,new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ridge),64,x===0?.085:.045,8,false),white,0,0,0);
+  }
+  for(const side of [-1,1]){
+    for(const z of [-2.6,2.2]){
+      beam([side*4.7,.35,z],[side*3.7,2.84,z+.5],.115);
+      beam([side*4.7,.35,z],[side*5.55,2.84,z-.25],.115);
+    }
+    block(side*4.6,.68,3.74,3.15,.75,1.65,'#aab7a8');
+    block(side*4.6,1.1,3.74,3.35,.12,1.85,white);
+    block(side*4.6,.77,4.58,2.75,.38,.045,glass);
+    block(side*6.48,.26,2.9,.75,.28,3,'#99aa82');
+    block(side*6.48,.48,2.9,.6,.25,2.8,'#5f8e65');
+  }
+  // A broad white approach and narrow centre ramp echo the reference entrance.
+  for(let step=0;step<10;step++){
+    const z=5.02-step*.245;
+    block(0,.14+step*.12,z,5.5,.14,.32,white);
+  }
+  const ramp=solid(group,new THREE.BoxGeometry(1.55,.12,2.82),cream,0,.81,3.94);
+  ramp.rotation.x=Math.atan2(1.2,2.55);
+  for(const x of [-.88,.88])beam([x,.43,5.2],[x,1.65,2.65],.045,'#bbc7bc');
+  scene.add(group);return group;
 }
 
 export function buildDistrictScenery(scene,offices,vendors,carriers,createActor){
@@ -210,12 +294,14 @@ export function buildDistrictScenery(scene,offices,vendors,carriers,createActor)
     ground(x,z,w-.55,l-.54,'#b7c78d',.087,.023);
   }
 
-  // Civic campus: distinct retail and receiving entrances plus a visible six-floor tower.
-  const towerX=-17,towerZ=-11.4,towerW=7.6,floorH=1.36,roofY=8.91;
+  // Civic campus with retail and receiving entrances.
+  const towerX=-17,towerZ=-11.4,towerW=7.6,floorH=1.36;
+  const roofY=.75+Object.keys(offices).length*floorH;
+  const facadeHeight=roofY-.52;
   pad(towerX,towerZ,11.55,6.6);
   ground(towerX,-8.33,8.65,1.15,concrete,.115);
-  box(towerX,4.47,towerZ-.56,towerW,8.39,3.55,'#486f71');
-  box(towerX,4.48,towerZ-1.65,towerW*.95,8.43,.87,'#6ca1a2');
+  box(towerX,.27+facadeHeight/2,towerZ-.56,towerW,facadeHeight,3.55,'#486f71');
+  box(towerX,.27+facadeHeight/2,towerZ-1.65,towerW*.95,facadeHeight,.87,'#6ca1a2');
   box(towerX,.32,towerZ,8.31,.4,5.27,'#e4debe');
   for(const [role,o] of Object.entries(offices)){
     const y=.52+o.level*floorH;
@@ -251,7 +337,7 @@ export function buildDistrictScenery(scene,offices,vendors,carriers,createActor)
   }
   board(scene,'BIZ MARKET',{x:towerX,y:roofY,z:towerZ+2.624,w:3.6,h:.5});
   anchors.set('biz',[towerX,roofY+.75,towerZ+.4]);
-  clickable('procurement',towerX,4.7,towerZ,8.9,9.4,5.4);
+  clickable('procurement',towerX,roofY/2,towerZ,8.9,roofY+.5,5.4);
   for(const [x,z] of [[-22.1,-9.43],[-11.6,-9.55],[-22,-14.6],[-11.45,-14.5]])tree(x,z,.89,1);
 
   const storeX=-20.7,storeZ=-.52;
@@ -356,7 +442,7 @@ export function buildDistrictScenery(scene,offices,vendors,carriers,createActor)
   for(const [x,z,w,h,d,tint] of [
     [-34.7,-19.7,5.05,2.9,7.2,'#91b577'],[-35,1.9,4.47,3.55,6.9,'#84ad72'],
     [-35.15,22.1,4.43,2.9,6.16,'#87b271'],[35.45,-22.08,4.09,3.58,7.3,'#82a86d'],
-    [36.6,19.63,2.91,2.58,5.73,'#9cbd78'],[3.0,-27.25,5.84,1.8,3.05,'#8fb36f'],
+    [36.6,19.63,2.91,2.58,5.73,'#9cbd78'],
   ]){
     const hill=solid(scene,hillGeom,tint,x,-.096,z,false);
     hill.scale.set(w,h,d);
@@ -395,7 +481,12 @@ export function buildDistrictScenery(scene,offices,vendors,carriers,createActor)
     for(const dx of [-.77,.8])box(x+dx,.91,z+1.29,.36,.43,.065,'#7da8b2');
     for(const dx of [-1.25,1.25])tree(x+dx,z-1.4,.55,index);
   }
-  ground(0,-22.14,51.9,.91,'#d8cba8',-.051,.031);
+  // Split the pedestrian path around the new pavilion's front plaza.
+  for(const side of [-1,1]){
+    ground(side*17.2,-22.14,17.5,.91,'#d8cba8',-.051,.031);
+    ground(side*8.05,-20.8,.91,2.68,'#d8cba8',-.051,.031);
+  }
+  ground(0,-19.45,16.1,.91,'#d8cba8',-.051,.031);
   for(const [index,x] of [-20.5,-14.9,-9.3].entries()){
     const z=24.1,color=['#a75852','#5d9381','#b39b5b'][index];
     ground(x,z,4.45,4.2,'#d9d5ae',.006,.037);
@@ -407,6 +498,7 @@ export function buildDistrictScenery(scene,offices,vendors,carriers,createActor)
     tree(x-1.77,z+1.42,.59,index);
   }
   ground(-14.9,21.82,16.8,1.06,'#d9caa4',-.034,.046);
+  buildDecorativePavilion(scene);
 
   const quarantine=new THREE.Group();
   quarantine.position.set(warehouseX-2.45,.035,warehouseZ+2.85);

@@ -14,20 +14,21 @@ function activeMode(state){
   return Object.hasOwn(openingLabels,mode)?mode:'auto';
 }
 const offices = {
- buyer:{name:'Pelanggan',color:'#dfb955',icon:'★',level:0,x:3,y:3},
- seller:{name:'Toko elektronik',color:'#5ba591',icon:'▣',level:1,x:3,y:3},
- stock:{name:'Gudang',color:'#749cd4',icon:'▤',level:2,x:3,y:3},
- finance:{name:'Keuangan',color:'#b79bd3',icon:'$',level:3,x:3,y:3},
- procurement:{name:'Pengadaan',color:'#efad6f',icon:'≡',level:4,x:3,y:3},
- deal:{name:'Negosiasi',color:'#d28491',icon:'⇄',level:5,x:3,y:3},
+ director:{name:"Ruang Direktur",color:"#bc9b51",icon:"◇",level:5,x:3,y:3},
+ seller:{name:'BIZ Store',color:'#5ba591',icon:'▣',level:0,x:3,y:3},
+ stock:{name:'Gudang',color:'#749cd4',icon:'▤',level:1,x:3,y:3},
+ finance:{name:'Keuangan',color:'#b79bd3',icon:'$',level:2,x:3,y:3},
+ procurement:{name:'Pengadaan',color:'#efad6f',icon:'≡',level:3,x:3,y:3},
+ deal:{name:'Negosiasi',color:'#d28491',icon:'⇄',level:4,x:3,y:3},
 };
+const floorForAgent=role=>role==='buyer'?'seller':role;
 const vendorLots=[[8.2,.8,2],[12.2,.8,3],[9.8,6.6,2],[15.0,6.6,3]];
 const carrierLots=[[8.2,13.2,'#3f70bb'],[15,13.2,'#b6524c'],[21.8,13.2,'#b47836']];
 const colors=['#76aa86','#c4936a','#ef963d','#8c86b8'];
 const vendors={};
 const carriers={};
 const canvas = $('scene'), ctx = canvas.getContext('2d');
-let world, models, selected='stock', timer, busy=false, playing=true;
+let world, models, selected='stock', timer, busy=false, playing=true, activePoll=null, demoBusy=false;
 let movement=0, paintedTick=-1, district3D;
 let districtZoom=1;
 function selectDistrictBuilding(key){
@@ -83,23 +84,24 @@ function vendorBuilding(o){
 }
 function tower(t, latest){
   const {x,y}=offices.stock;
-  block(x,y,2.8,3,382,0,'#466b6d','#305254','#244343');
+  const height=Object.keys(offices).length*62+10;
+  block(x,y,2.8,3,height,0,'#466b6d','#305254','#244343');
   for(const [role,o] of Object.entries(offices)){
-    const z=o.level*62, [px,py]=project(x,y+3,z), active=role===latest?.role;
+    const z=o.level*62, [px,py]=project(x,y+3,z), active=role===floorForAgent(latest?.role);
     poly([[px,py],[px+154,py+56],[px+154,py-4],[px,py-60]],active?'#f6ffca':'#e2ecde','#294943');
     const [dx,dy]=project(x+2,y+3,z+7);
     ctx.fillStyle=o.color;ctx.fillRect(dx-7,dy-10,32,10);
     ctx.fillStyle='#385b64';ctx.fillRect(dx+6,dy-21,11,11);
     person(dx-14+(active?Math.sin(t/320)*6:0),dy-6,active?t:0,o.color);
-    if(role==='buyer'||role==='seller'){
-      const count=role==='buyer'?Math.min(4,world?.queue?.length??0):Number(world?.phase==='seller'&&!!world?.case?.id);
+    if(role==='seller'){
+      const count=Math.min(4,(world?.queue?.length??0)+Number(world?.phase==='seller'&&!!world?.case?.id));
       for(let index=0;index<count;index++){
         person(px+15+index*17,py-9+index*7,t+index*220,colors[index%colors.length]);
       }
     }
     if(active)poly([[dx-14,dy-48],[dx-8,dy-40],[dx-14,dy-32],[dx-20,dy-40]],'#8ac84c','#376239');
   }
-  const [sx,sy]=project(x+2.83,y+1.55,300);
+  const [sx,sy]=project(x+2.83,y+1.55,height-82);
   ctx.save();ctx.translate(sx,sy);ctx.rotate(-.4);ctx.textAlign='center';ctx.font='bold 24px Trebuchet MS';ctx.fillStyle='#e9fbd8';ctx.fillText('BIZ',0,0);ctx.restore();
 }
 function fallbackTruckPosition(vendor, terminal, elapsed){
@@ -144,14 +146,25 @@ function draw(t){
 requestAnimationFrame(draw);
 
 async function api(path,method='GET',payload){
-  const options={method};
+  const options={method,headers:{},cache:'no-store'};
+  const auth=controlSession();
+  if(auth?.token)options.headers.Authorization='Bearer '+auth.token;
   if(payload!==undefined){
-    options.headers={'Content-Type':'application/json'};
+    options.headers['Content-Type']='application/json';
     options.body=JSON.stringify(payload);
   }
   const response=await fetch(path,options);
   if(response.status===404&&path==='/api/reset/auto')throw new Error(autoUnavailable);
   const result=await response.json();
+  const simulationAction=path.startsWith('/api/reset/')||path.startsWith('/api/step/')||path==='/api/simulation/control';
+  if(response.status===401||(response.status===403&&simulationAction&&auth?.user?.role==='simulator_admin')){
+    sessionStorage.removeItem('biz.demo.auth');
+    try{
+      const shared=JSON.parse(sessionStorage.getItem('toweragent.auth')??'null');
+      if(shared?.token===auth?.token)sessionStorage.removeItem('toweragent.auth');
+    }catch{}
+    simulationControls();
+  }
   if(!response.ok)throw new Error(result.error||'Simulasi gagal dimuat. Coba lagi.');
   return result;
 }
@@ -173,9 +186,7 @@ function renderCompanySwitches(){
 async function toggleCompany(name){
   const slug=companySlug(name);
   if(!slug||busy)return;
-  try{
-    await change('/api/companies/'+slug+'/availability',{online:!companyOnline(name)},false);
-  }catch(error){$('error').textContent=error.message}
+  openFloorWorkspace($('room-company-offline'),'company:'+slug);
 }
 $('map-company-switches').onclick=event=>{
   const button=event.target.closest('[data-company-toggle]');
@@ -192,7 +203,7 @@ function activeShipments(event){
 function supplierFacts(supplier){
   if(!supplier)return '';
   return '<div class="supplier-stock">'+Object.entries(supplier.stock??{}).map(([product,quantity])=>
-    '<span>'+esc(product)+' · '+esc(amount(quantity))+' unit</span>').join('')+'</div>'+
+    '<span>'+esc(productLabel(product))+' · '+esc(amount(quantity))+' unit</span>').join('')+'</div>'+
     line('Kapasitas tersedia',amount(supplier.capacity_remaining??supplier.capacity??0)+' unit')+
     line('Estimasi kirim simulasi',supplier.lead_days==null?'Belum dikutip':amount(supplier.lead_days)+' hari')+
     line('Skor risiko model',supplier.late_probability==null?'Belum dikutip':percent(supplier.late_probability));
@@ -214,10 +225,11 @@ function supplyOrderCard(order){
   const route=order.route;
   return '<article class="supply-order">'+
     '<strong>'+esc(order.vendor)+' · '+esc(amount(order.quantity))+' unit</strong>'+
+    (order.product?'<small>'+esc(productLabel(order.product))+'</small>':'')+
     '<small>'+esc(reference)+'</small>'+
-    line('Biaya barang',rupiah(order.goods_cost??order.cost??0))+
-    line('Ongkir',rupiah(order.freight??0))+
-    line('Total faktur',rupiah(order.invoice??0))+
+    (order.goods_cost!=null?line('Biaya barang',rupiah(order.goods_cost)):'')+
+    (order.freight!=null?line('Ongkir',rupiah(order.freight)):'')+
+    (order.invoice!=null?line('Total faktur',rupiah(order.invoice)):'')+
     (route?.carrier?line('Pengangkut',route.carrier):'')+
     (route?line('Layanan',route.name)+line('Rute',(route.path??[]).slice(1).join(' → ')):'')+
     (order.arrival_day==null?'':line('Perkiraan tiba','Hari '+amount(order.arrival_day)))+
@@ -240,7 +252,7 @@ function renderSuppliers(){
     ?'<h3>Pembagian pesanan dan kiriman</h3><div class="supply-order-list">'+orders.map(supplyOrderCard).join('')+'</div>'
     :'';
 }
-$('supplier-list').onclick=event=>{
+if($('supplier-list'))$('supplier-list').onclick=event=>{
   const button=event.target.closest('[data-supplier]');
   if(button&&vendors[button.dataset.supplier])selectDistrictBuilding(button.dataset.supplier);
 };
@@ -255,6 +267,7 @@ function renderLiveScene(latest){
   movement=performance.now();
 
   const panel=$('live-scene');
+  if(world.visual_only){panel.hidden=true;return;}
   panel.hidden=!(latest?.meeting||latest?.carrier_quote||latest?.shipment||latest?.inspection);
   if(latest?.carrier_quote){
     panel.innerHTML=carrierQuoteScene(latest.carrier_quote);
@@ -274,10 +287,11 @@ function renderLiveScene(latest){
 
 function renderDistrictMarkers(latest){
   const empty=world.products.some(p=>!p.units);
+  const allEmpty=world.products.every(p=>!p.units);
   const showroomFloor=$('biz-tower-floors').querySelector('[data-floor="seller"]');
   if(showroomFloor)showroomFloor.dataset.empty=String(empty);
 
-  const activeCompanies=new Set([world.scene,vendorFromEvent(latest),latest?.inspection?.carrier]);
+  const activeCompanies=new Set([floorForAgent(world.scene),vendorFromEvent(latest),latest?.inspection?.carrier]);
   for(const order of latest?.shipments??[]){
     activeCompanies.add(order.vendor);
     activeCompanies.add(order.route?.carrier);
@@ -291,7 +305,7 @@ function renderDistrictMarkers(latest){
     const offline=!offices[key]&&!companyOnline(key);
     button.classList.toggle('company-offline',offline);
     const label=(o.level!==undefined?'L'+(o.level+1)+' · ':'')+o.name+
-      (offline?' · OFFLINE':key==='seller'&&empty?' · STOK KOSONG':'');
+      (offline?' · OFFLINE':key==='seller'&&empty?(allEmpty?' · STOK KOSONG':' · Ada model habis'):'');
     const shortLabel=o.level!==undefined?'L'+(o.level+1):(carriers[key]?'K':'V')+(o.index+1)+(offline?' · Tutup':'');
     button.innerHTML='<span class="marker-full">'+esc(label)+'</span><span class="marker-short" aria-hidden="true">'+esc(shortLabel)+'</span>';
     button.setAttribute('aria-label',label);
@@ -306,7 +320,7 @@ function renderAgentInspector(){
   const carrier=carriers[selected];
   const role=vendor?'vendor':carrier?'procurement':selected;
   const building=vendor||carrier||offices[selected];
-  const agent=models.roles[role]??['Agen','Aktivitas simulasi'];
+  const agent=(role==='director'?['Direktur BIZ','Keputusan manusia']:models.roles[role])??['Agen','Aktivitas simulasi'];
   const event=world.history.find(entry=>{
     if(carrier){
       return entry.shipments?.some(order=>order.route?.carrier===selected)||entry.inspection?.carrier===selected;
@@ -329,18 +343,28 @@ function renderAgentInspector(){
     (supplier?'<div class="decision"><strong>Kondisi pemasok</strong>'+supplierFacts(supplier)+'</div>':'')+
     (offers?.length?'<details><summary>Hasil penawaran ('+offers.length+' / '+Object.keys(vendors).length+')</summary>'+
       offers.map(o=>line(o.vendor,o.accepted?'Sepakat':'Gagal sepakat')).join('')+'</details>':'');
-  if(typeof refreshInspectorMemory==='function'){
+  if(simulatorAccount()&&typeof refreshInspectorMemory==='function'){
     inspector.insertAdjacentHTML('beforeend','<div id="inspector-memories"></div>');
     refreshInspectorMemory(role,world.tick,$('inspector-memories'));
   }
 }
 
 function renderStoreStatus(){
-  $('shelves').innerHTML=world.products.map(p=>line(p.name,(p.units?p.units+' unit':'STOK KOSONG')+' · '+customerPriceLabel(p.retail))).join('');
+  const shelves=$('shelves');
+  const previous=new Map([...shelves.querySelectorAll('.shelf-group')].map(group=>[group.dataset.category,group.open]));
+  const categories=new Map();
+  for(const product of world.products){
+    const category=productCategory(product);
+    if(!categories.has(category))categories.set(category,[]);
+    categories.get(category).push(product);
+  }
+  shelves.innerHTML=[...categories].map(([category,products],index)=>
+    '<details class="shelf-group" data-category="'+esc(category)+'"'+((previous.get(category)??index===0)?' open':'')+'><summary>'+esc(category)+' · '+products.filter(product=>product.units>0).length+'/'+products.length+' model tersedia</summary>'+
+    products.map(product=>line(product.display_name??product.name,(product.units?product.units+' unit':'STOK KOSONG')+' · '+productPriceLabel(product))).join('')+'</details>').join('');
   const holds=Object.entries(world.restock_holds??{});
   $('restock-holds').hidden=holds.length===0;
   $('restock-hold-lines').innerHTML=holds.map(([product,hold])=>'<div class="decision">'+
-    line(product,amount(hold.quantity)+' unit')+
+    line(productLabel(product),amount(hold.quantity)+' unit')+
     line('Status','Menunggu dana pengadaan')+'</div>').join('');
 }
 
@@ -349,8 +373,8 @@ function renderCustomerOrders(){
   const recent=(world.customer_results??[])
     .filter(customer=>customer.status!=='Menunggu stok'&&!pending.some(order=>order.id===customer.id))
     .slice(0,5);
-  const pendingOrders=pending.map(order=>line('Pelanggan '+order.id,order.quantity+' × '+order.product+' · '+order.status));
-  const recentOrders=recent.map(order=>line('Pelanggan '+order.id,order.product+' · '+order.status));
+  const pendingOrders=pending.map(order=>line('Pelanggan '+order.id,order.quantity+' × '+productLabel(order.product)+' · '+order.status));
+  const recentOrders=recent.map(order=>line('Pelanggan '+order.id,productLabel(order.product)+' · '+order.status));
   $('customers').innerHTML=(pendingOrders.length?'<div class="customer-list">'+pendingOrders.join('')+'</div>':'<p>Antrean kosong.</p>')+
     (recentOrders.length?'<details><summary>Hasil terakhir</summary>'+recentOrders.join('')+'</details>':'');
 }
@@ -364,28 +388,41 @@ function render(next){
   $('scenario-current').textContent=[mode==='auto'?'Sesi otomatis':'Sesi uji',opening&&'Awal '+opening].filter(Boolean).join(' · ');
   const latest=world.history[0];
   renderLiveScene(latest);
-  $('clock').textContent='Giliran '+world.tick;
+  $('clock').textContent=world.calendar?'Hari '+world.day+' · '+world.calendar.time+' · '+(world.calendar.store_open?'Toko buka':'Toko tutup'):'Giliran '+world.tick;
+  if(document.body)document.body.dataset.light=world.calendar?.daylight===false?'night':'day';
   renderCompanySwitches();
   renderDistrictMarkers(latest);
-  renderAgentInspector();
-  renderStoreStatus();
-  renderCustomerOrders();
+  if($("inspector"))renderAgentInspector();
+  if($("shelves"))renderStoreStatus();
+  if($("customers"))renderCustomerOrders();
   renderInterior();
-  renderSuppliers();
-  $('history').innerHTML=world.history.map(e=>'<li><small>Giliran '+e.tick+'</small><div><strong>'+esc(e.title)+'</strong> · '+esc(models.roles[e.role]?.[0]??'Simulasi')+'<p>'+esc(e.detail)+'</p></div></li>').join('')||'<li>Menunggu giliran pertama.</li>';
+  if($("supplier-section"))renderSuppliers();
+  $('history').innerHTML=world.history.slice(0,historyExpanded?20:3).map(e=>'<li><small>Giliran '+e.tick+'</small><div><strong>'+esc(e.title)+'</strong> · '+esc(models.roles[e.role]?.[0]??'Simulasi')+'<p>'+esc(e.detail)+'</p></div></li>').join('')||'<li>Menunggu giliran pertama.</li>';
   if(!$('control-tower').hidden&&typeof refreshControlTower==='function')refreshControlTower();
+  simulationControls();
+}
+function evaluationValue(value,metric){
+  return !Number.isFinite(value)?'—':metric==='MAE'?amount(value)+' unit':percent(value);
+}
+function evaluationGap(train,validation,metric){
+  if(!Number.isFinite(train)||!Number.isFinite(validation))return 'Belum tersedia';
+  const gap=metric==='MAE'?validation-train:100*(train-validation);
+  return (gap>0?'+':'')+amount(gap)+(metric==='MAE'?' unit':' poin');
 }
 function benchmark(){
-  $('benchmark').innerHTML=Object.entries(models.benchmark.agents).map(([role,data])=>{
-    const rows=Object.entries(data.candidates).sort(([a,x],[b,y])=>{
-      const rank=n=>data.selected.includes(n)?data.selected.indexOf(n):5;
-      return rank(a)-rank(b)||y.validation-x.validation;
-    });
-    return '<section class="card"><h2>'+esc(models.roles[role][0])+'</h2><p>'+esc(models.roles[role][1])+'</p>'+
-      '<p>Akurasi tebakan kelas mayoritas: '+percent(data.baseline)+'</p><table class="metrics"><thead><tr><th>Model</th><th>Validasi seimbang</th><th>Akurasi uji</th><th>Status</th></tr></thead><tbody>'+
-      rows.map(([name,m])=>'<tr class="'+(name===data.main?'main':'')+'"><td>'+esc(name)+'</td><td>'+percent(m.validation)+'</td><td>'+percent(m.accuracy)+'</td><td>'+
-        (name===data.main?'Utama':data.selected.includes(name)?'Cadangan':'—')+'</td></tr>').join('')+'</tbody></table></section>';
+  const tasks=models.predictive_models?.tasks??{};
+  const titles={demand:'Prakiraan permintaan',late:'Risiko terlambat',damage:'Risiko rusak',response:'Respons negosiasi',priority:'Prioritas pemasok'};
+  const names={GradientBoostingRegressor:'Gradient Boosting',LogisticRegression:'Logistic Regression',KNeighborsClassifier:'KNN',SVC:'SVM'};
+  const taskRows=Object.entries(tasks).map(([key,row])=>{
+    const metric=row.metric==='MAE'?'MAE':'balanced_accuracy';
+    const baseline=metric==='MAE'?row.test_mean7_mae:row.baseline_test_balanced;
+    return '<tr><td><strong>'+esc(titles[key]??key)+'</strong><small>'+esc(names[row.algorithm]??row.algorithm)+'</small></td><td><span class="evaluation-metric">'+(metric==='MAE'?'MAE ↓':'Balanced accuracy ↑')+'</span></td>'+['train','validation','test'].map(split=>'<td>'+esc(evaluationValue(row[split],metric))+'</td>').join('')+'<td>'+esc(evaluationGap(row.train,row.validation,metric))+'</td><td>'+esc(evaluationValue(baseline,metric))+'<small>'+(metric==='MAE'?'Rata-rata 7 hari':'Selalu kelas mayoritas latih')+'</small></td></tr>';
   }).join('');
+  const ruleCards=Object.entries(models.benchmark.agents).map(([role,data])=>{
+    const rows=Object.entries(data.candidates).sort(([a,x],[b,y])=>(a===data.main?-1:b===data.main?1:y.validation-x.validation));
+    return '<section class="card evaluation-rule-card"><h3>'+esc(models.roles[role][0])+'</h3><p>'+esc(models.roles[role][1])+'</p><div class="evaluation-scroll"><table class="metrics"><thead><tr><th>Metode</th><th>Latih</th><th>Validasi</th><th>Uji</th></tr></thead><tbody>'+rows.map(([name,row])=>'<tr class="'+(name===data.main?'main':'')+'"><td>'+esc(name)+(name===data.main?'<small>Pilihan benchmark</small>':'')+'</td><td>'+evaluationValue(row.train,'balanced_accuracy')+'</td><td>'+evaluationValue(row.validation,'balanced_accuracy')+'</td><td>'+evaluationValue(row.balanced,'balanced_accuracy')+'</td></tr>').join('')+'</tbody></table></div><p class="evaluation-baseline">Pembanding tanpa pembelajaran: '+evaluationValue(data.baseline_test_balanced,'balanced_accuracy')+' balanced accuracy pada data uji.</p></section>';
+  }).join('');
+  $('benchmark').innerHTML='<section class="card evaluation-overview"><p class="evaluation-eyebrow">EVALUASI MODEL</p><h2>Prediksi untuk perencanaan pembelian</h2><p>Bandingkan latih, validasi, dan uji pada tugas serta metrik yang sama. Skor berikut berasal dari skenario elektronik sintetis, belum validasi transaksi nyata.</p><div class="evaluation-legend"><span><strong>MAE ↓</strong> Rata-rata kesalahan jumlah; lebih kecil lebih baik.</span><span><strong>Balanced accuracy ↑</strong> Rata-rata recall tiap kelas; lebih besar lebih baik.</span><span><strong>Baseline</strong> Pembanding sederhana tanpa pembelajaran, bukan skor training.</span></div><div class="evaluation-scroll"><table class="metrics evaluation-table"><thead><tr><th>Tugas / algoritme</th><th>Metrik</th><th>Latih</th><th>Validasi</th><th>Uji</th><th>Celah latih–validasi</th><th>Pembanding uji</th></tr></thead><tbody>'+taskRows+'</tbody></table></div><p class="evaluation-note">Celah skor membantu meninjau generalisasi; skor berdekatan tidak membuktikan model bebas overfitting atau kebocoran data. Untuk klasifikasi, celah ditulis dalam poin persentase; untuk MAE, dalam unit.</p></section><details class="evaluation-rules"><summary><span>Benchmark meniru aturan bisnis</span><small>'+Object.keys(models.benchmark.agents).length+' peran · semua skor memakai balanced accuracy</small></summary><p class="evaluation-note">Label pada benchmark ini dibuat dari aturan stok, harga, kas, dan kapasitas. Skor 100% menunjukkan kecocokan dengan aturan sintetis tersebut; bukan akurasi forecasting atau bukti performa perusahaan nyata.</p><div class="evaluation-rule-grid">'+ruleCards+'</div></details>';
   const supplier=models.supplier_model;
   const panel=$('supplier-benchmark');
   panel.hidden=!supplier?.late?.test||!supplier?.lead?.test;
@@ -393,7 +430,7 @@ function benchmark(){
   const risk=supplier.late.test,lead=supplier.lead.test,parts=supplier.split?.partitions??[];
   const source=supplier.dataset??{};
   const url=/^https:\/\/www\.kaggle\.com\/datasets\//.test(source.kaggle_url??'')?source.kaggle_url:null;
-  panel.innerHTML='<h2>Model pengiriman pemasok</h2><p>'+(url?'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(source.title??'Dataset Kaggle pemasok')+'</a>':esc(source.title??'Riwayat pemasok'))+
+  panel.innerHTML='<h2>Benchmark historis pengiriman · domain kesehatan</h2><p class="evaluation-note">Eksperimen historis terpisah dari model elektronik di atas. CatBoost dipertahankan sebagai pembanding; hasilnya belum divalidasi untuk elektronik.</p><p>'+(url?'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(source.title??'Dataset Kaggle pemasok')+'</a>':esc(source.title??'Riwayat pemasok'))+
     ' · '+esc(amount(supplier.cleaning?.source_rows??0))+' baris sumber. Riwayat pengiriman komoditas kesehatan digunakan sebagai acuan simulasi elektronik.</p>'+
     '<p class="supplier-partitions">'+parts.map(part=>esc(({train:'Latih',validation:'Validasi',test:'Uji'})[part.name]??part.name)+' '+esc(amount(part.rows))).join(' · ')+'</p>'+
     '<div class="supplier-evaluation"><div><h3>Risiko terlambat · CatBoost</h3><table class="metrics"><thead><tr><th>Ukuran uji</th><th>Model</th><th>Pembanding</th></tr></thead><tbody>'+
@@ -404,16 +441,49 @@ function benchmark(){
     '<div><h3>Waktu kirim · '+esc(supplier.lead.selected_model==='ScheduledBaseline'?'jadwal sebagai acuan':'CatBoost residual')+'</h3>'+line('MAE uji yang dipakai',amount(lead.mae_days)+' hari')+
     line('MAE model regresi',amount(lead.residual_model_mae_days)+' hari')+line('MAE jadwal acuan',amount(lead.baseline_scheduled_mae_days)+' hari')+
     '<p>MAE lebih kecil lebih baik. Metode waktu dipilih dari validasi. Waktu historis dibagi 30 dan dibatasi 1–12 hari untuk simulasi; akurasinya belum diuji pada elektronik.</p></div></div>';
+  panel.innerHTML='<details class="evaluation-historical"><summary>Eksperimen historis pengiriman · domain kesehatan</summary>'+panel.innerHTML+'</details>';
+}
+function controlSession(){
+  for(const key of ['biz.demo.auth','toweragent.auth']){
+    try{
+      const auth=JSON.parse(sessionStorage.getItem(key)??'null');
+      if(auth?.token)return auth;
+    }catch{}
+  }
+  return null;
+}
+function simulatorAccount(){
+  const auth=controlSession();
+  return auth?.user?.role==='simulator_admin'&&!auth.user.must_change_password;
 }
 function schedule(){
   clearTimeout(timer);
-  if(!playing||!models)return;
-  const event=world?.history[0];
-  const dispatch=event?.tick===world.tick&&event.shipment==='shipping'&&event.shipments?.some(order=>order.route?.carrier);
-  const quote=event?.tick===world.tick&&event.carrier_quote;
-  timer=setTimeout(advance,Math.max(Number($('pace').value),dispatch?5200:quote?3800:0));
+  if(!playing||!models||document.hidden)return;
+  timer=setTimeout(advance,Math.min(2000,world?.simulation?.interval_ms??2000));
 }
-function pause(){playing=false;clearTimeout(timer);$('play').textContent='▶ Putar dunia'}
+function pause(){playing=false;clearTimeout(timer);$('play').textContent='▶ Lanjutkan tampilan'}
+function simulationControls(){
+  const admin=simulatorAccount();
+  if($('simulation-settings'))$('simulation-settings').hidden=false;
+  if($('runtime-status'))$('runtime-status').textContent=world?.simulation?.running===false?'Dunia dijeda':'Dunia berjalan';
+  $('reset').hidden=false;
+  $('scenario').disabled=false;
+  $('pace').disabled=false;
+  $('demo-toggle').textContent=world?.simulation?.running===false?'Jalankan dunia':'Jeda dunia';
+  $('demo-controls-open').textContent=admin?'Akun simulator · aktif':'Akses kontrol';
+  $('step').textContent=admin?'Satu giliran (saat server dijeda)':'Segarkan tampilan';
+  $('play').textContent=playing?'⏸ Jeda tampilan':'▶ Lanjutkan tampilan';
+  for(const id of ['demo-toggle','demo-step','reset'])$(id).disabled=demoBusy;
+}
+async function runDemoAction(action){
+  if(demoBusy||!models)return;
+  demoBusy=true;simulationControls();
+  try{
+    if(activePoll)await activePoll;
+    await action();
+  }catch(error){$('error').textContent=error.message;}
+  finally{demoBusy=false;simulationControls();}
+}
 async function change(path,payload,autoSelect=true){
   if(busy||!models)return;
   busy=true;$('step').disabled=true;$('reset').disabled=true;$('error').textContent='';
@@ -421,7 +491,7 @@ async function change(path,payload,autoSelect=true){
     const next=await api(path,'POST',payload),e=next.history[0];
     if(autoSelect&&followActivity){
       const supplier=vendorFromEvent(e);
-      selected=e?.role==='vendor'?(Object.hasOwn(vendors,supplier)?supplier:'procurement'):next.scene;
+      selected=e?.role==='vendor'?(Object.hasOwn(vendors,supplier)?supplier:'procurement'):floorForAgent(next.scene);
     }
     render(next);
     return true;
@@ -429,10 +499,23 @@ async function change(path,payload,autoSelect=true){
     if(payload!==undefined)throw e;
     pause();$('error').textContent=e.message;
   }
-  finally{busy=false;$('step').disabled=false;$('reset').disabled=false}
+  finally{busy=false;$('step').disabled=false;simulationControls()}
 }
-async function advance(){await change('/api/step/'+activeMode(world));schedule()}
+async function advance(){
+  if(busy){schedule();return}
+  busy=true;
+  try{
+    activePoll=api('/api/world');
+    const next=await activePoll;
+    if(next.tick!==world?.tick||next.run_id!==world?.run_id||JSON.stringify(next.company_availability)!==JSON.stringify(world?.company_availability))render(next);
+    else{world.simulation=next.simulation;simulationControls();}
+    $('error').textContent=next.simulation?.last_error?'Waktu server dijeda: '+next.simulation.last_error:'';
+  }catch(error){$('error').textContent=error.message}
+  finally{activePoll=null;busy=false;schedule()}
+}
 let followActivity=true;
+let historyExpanded=false;
+$('history-more').onclick=()=>{historyExpanded=!historyExpanded;$('history-more').textContent=historyExpanded?'Ringkas aktivitas':'Lihat aktivitas lainnya';render();};
 function markers(){
  for(const [key,o] of Object.entries({...offices,...vendors,...carriers})){
    const button=document.createElement('button');
@@ -443,9 +526,14 @@ function markers(){
    $('markers').append(button);
  }
 }
-$('step').onclick=()=>{pause();advance()};
-$('play').onclick=()=>{if(playing){pause();return}playing=true;followActivity=true;$('play').textContent='⏸ Jeda';advance()};
-$('pace').onchange=schedule;
+$('step').onclick=async()=>{if(simulatorAccount()){await demoSingleStep()}else await advance()};
+$('play').onclick=()=>{if(playing){pause();return}playing=true;followActivity=true;$('play').textContent='⏸ Jeda tampilan';advance()};
+$('pace').onchange=async()=>{
+  if(!simulatorAccount()){openDemoControls(()=>$('pace').onchange());return;}
+  try{world.simulation=await api('/api/simulation/control','POST',{interval_ms:Number($('pace').value)});schedule();}
+  catch(error){$('error').textContent=error.message}
+};
+document.addEventListener('visibilitychange',()=>{if(document.hidden)clearTimeout(timer);else if(playing)advance()});
 function updateDistrictZoom(value){
   districtZoom=value;
   const label=$('map-zoom-value');
@@ -485,6 +573,7 @@ towerFloors.onclick=event=>{
 };
 $('reset').onclick=async()=>{
   if(!models)return;
+  if(!simulatorAccount()){openDemoControls(()=>$('reset').onclick());return;}
   const scenario=$('scenario').value;
   if(scenario==='auto'&&Array.isArray(models.scenarios)&&!models.scenarios.includes(scenario)){
     pause();
@@ -492,9 +581,114 @@ $('reset').onclick=async()=>{
     return;
   }
   if(!confirm('Mulai ulang stok, kas, dan riwayat simulasi?'))return;
-  pause();followActivity=true;
-  if(await change('/api/reset/'+scenario)){playing=true;$('play').textContent='⏸ Jeda';schedule()}
+  await runDemoAction(async()=>{
+    pause();followActivity=true;
+    if(await change('/api/reset/'+scenario)){
+      if(world.simulation?.running===false)world.simulation=await api('/api/simulation/control','POST',{running:true});
+      playing=true;simulationControls();schedule();
+    }
+  });
 };
+
+let demoContinuation=null, demoLoginSession=null;
+function openDemoControls(continuation=null){
+  const dialog=$('demo-controls');
+  if(!dialog.showModal){$('error').textContent='Gunakan Kontrol demo untuk login sebagai simulator.';return;}
+  demoContinuation=continuation;
+  $('demo-login').hidden=!!simulatorAccount();
+  $('demo-session').hidden=!simulatorAccount();
+  $('demo-session-status').textContent='Admin Simulator aktif. Gunakan tombol di distrik untuk mulai ulang dan mengatur giliran.';
+  $('demo-message').textContent='';
+  if(!dialog.open)dialog.showModal();
+}
+async function demoSingleStep(){
+  if(!simulatorAccount()){openDemoControls(demoSingleStep);return;}
+  await runDemoAction(async()=>{
+    if(world?.simulation?.running){
+      world.simulation=await api('/api/simulation/control','POST',{running:false});
+    }
+    await change('/api/step/'+activeMode(world));
+  });
+}
+$('demo-controls-open').onclick=()=>openDemoControls();
+$('demo-controls-close').onclick=()=>$('demo-controls').close();
+$('demo-step').onclick=demoSingleStep;
+$('demo-toggle').onclick=async()=>{
+  if(!simulatorAccount()){openDemoControls(()=>$('demo-toggle').onclick());return;}
+  await runDemoAction(async()=>{
+    world.simulation=await api('/api/simulation/control','POST',{running:world?.simulation?.running===false});
+    simulationControls();
+    await advance();
+  });
+};
+$('demo-login').onsubmit=async event=>{
+  event.preventDefault();
+  const form=event.currentTarget, button=$('demo-login-submit');
+  if(button.disabled)return;
+  button.disabled=true;
+  const password=form.elements.password.value;
+  try{
+    const endpoint=demoLoginSession?'/api/auth/password':'/api/auth/login';
+    const payload=demoLoginSession?{current_password:password,new_password:form.elements.new_password.value}:
+      {username:form.elements.username.value,password};
+    const headers={'Content-Type':'application/json'};
+    if(demoLoginSession)headers.Authorization='Bearer '+demoLoginSession.token;
+    const response=await fetch(endpoint,{method:'POST',headers,body:JSON.stringify(payload)});
+    const data=await response.json();
+    if(!response.ok)throw new Error(data.error??'Login gagal.');
+    const session={token:data.token??demoLoginSession?.token,user:data.user};
+    if(session.user?.role!=='simulator_admin')throw new Error('Gunakan akun Admin Simulator untuk kontrol demo.');
+    if(session.user.must_change_password){
+      demoLoginSession=session;
+      $('demo-new-password-label').hidden=false;
+      form.elements.new_password.required=true;
+      form.elements.username.readOnly=true;
+      button.textContent='Simpan password baru';
+      $('demo-message').textContent='Ganti password awal. Isi password saat ini dan password baru.';
+      return;
+    }
+    sessionStorage.setItem('biz.demo.auth',JSON.stringify(session));
+    demoLoginSession=null;
+    form.reset();
+    $('demo-new-password-label').hidden=true;
+    form.elements.new_password.required=false;
+    form.elements.username.readOnly=false;
+    button.textContent='Masuk & lanjutkan';
+    simulationControls();
+    $('demo-controls').close();
+    const continuation=demoContinuation;
+    demoContinuation=null;
+    if(continuation)await continuation();
+    else await advance();
+  }catch(error){$('demo-message').textContent=error.message;}
+  finally{
+    form.elements.password.value='';form.elements.new_password.value='';
+    button.disabled=false;
+  }
+};
+$('demo-logout').onclick=async()=>{
+  const auth=controlSession();
+  try{
+    if(auth?.token)await fetch('/api/auth/logout',{method:'POST',headers:{
+      'Content-Type':'application/json',Authorization:'Bearer '+auth.token},body:'{}'});
+  }finally{
+    sessionStorage.removeItem('biz.demo.auth');
+    try{
+      const shared=JSON.parse(sessionStorage.getItem('toweragent.auth')??'null');
+      if(shared?.token===auth?.token)sessionStorage.removeItem('toweragent.auth');
+    }catch{}
+    simulationControls();
+    openDemoControls();
+  }
+};
+$('demo-controls').addEventListener('close',()=>{
+  demoLoginSession=null;
+  const form=$('demo-login');
+  form.elements.password.value='';form.elements.new_password.value='';
+  form.elements.new_password.required=false;form.elements.username.readOnly=false;
+  $('demo-new-password-label').hidden=true;
+  $('demo-login-submit').textContent='Masuk & lanjutkan';
+});
 document.querySelectorAll('.tab').forEach(button=>button.onclick=()=>{
  document.querySelectorAll('.tab').forEach(b=>{
    b.classList.toggle('active',b===button);
@@ -527,8 +721,8 @@ document.addEventListener('DOMContentLoaded',async()=>{
     const [x,y,color]=carrierLots[i];
     carriers[name]={name,x,y,color,floors:1,index:i};
   });
-  markers();render(initial);benchmark();activateDistrict();
-  if(playing){$('play').textContent='⏸ Jeda';schedule()}
+  markers();render(initial);benchmark();activateDistrict();simulationControls();
+  if(playing){$('play').textContent='⏸ Jeda tampilan';schedule()}
  }catch(error){
   pause();
   $('error').textContent=error.message;

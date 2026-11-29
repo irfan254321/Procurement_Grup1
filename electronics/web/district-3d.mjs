@@ -1,3 +1,4 @@
+import {applyDaylight} from './daylight.mjs';
 import * as THREE from './three/three.module.min.js';
 import {studio} from './studio.mjs';
 import {MEADOW_SIZE,buildDistrictScenery,districtTransport,makeDistrictVehicle} from './district-scenery.mjs';
@@ -403,16 +404,18 @@ export async function createDistrict(
     const dt=lastFrame===null?1/60:Math.min(.18,Math.max(0,(time-lastFrame)/1000));
     lastFrame=time;
     const seconds=time/1000;
+    const activeFloor=lastEvent?.role==='buyer'?'seller':lastEvent?.role;
     for(const {role,actor} of actors){
-      actor.animate(role===lastEvent?.role?'wave':'idle',seconds,{reducedMotion:reduce.matches});
+      actor.root.visible=!scene.userData.officeClosed;
+      actor.animate(role===activeFloor?'wave':'idle',seconds,{reducedMotion:reduce.matches});
     }
     for(const [role,floor] of floorLights){
-      floor.material.emissive.set(role===lastEvent?.role?'#ffd979':'#000000');
+      floor.material.emissive.set(role===activeFloor?'#ffd979':'#000000');
       floor.material.emissiveIntensity=.55;
     }
     const arrivals=lastEvent?.role==='buyer'?(lastEvent.customers??[]):[];
     visitors.forEach((actor,index)=>{
-      actor.root.visible=index<arrivals.length;
+      actor.root.visible=!scene.userData.officeClosed&&index<arrivals.length;
       if(!actor.root.visible)return;
       const t=reduce.matches?1:THREE.MathUtils.clamp((time-moveTime-index*180)/1550,0,1);
       actor.root.position.set(THREE.MathUtils.lerp(-17.7,-20.72,t)+index*.35,.14,3.22+index*.23);
@@ -602,6 +605,8 @@ export async function createDistrict(
   window.addEventListener('resize',resize);
   resize();
   return {update(state){
+    scene.userData.officeClosed=!!state?.calendar&&!(state.calendar.minute>=480&&state.calendar.minute<1020);
+    applyDaylight(scene,state?.calendar);
     const event=state?.history[0];
     const stamp=event&&[event.tick,event.title,event.shipment,event.vendor].join(':');
     if(stamp!==lastStamp){

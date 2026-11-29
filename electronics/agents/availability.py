@@ -8,10 +8,10 @@ def change_availability(world, name, enabled):
     world.setdefault("company_availability", {})[name] = enabled
     case = world.get("case") or {}
     phase = world["phase"]
-    if not enabled and phase in {"procurement","vendor_open","counter","vendor_reply","vendor_result",
+    if not enabled and not case.get('human_authorized') and phase in {"procurement","vendor_open","counter","vendor_reply","vendor_result",
                                  "compare","carrier_quote","finance"}:
         # Restart only an uncommitted RFQ. An approved PO keeps its reservation.
-        retained = ("product","quantity","buy","restock","demand","deadline_days","rfq_id","planning_day")
+        retained = ("product","quantity","buy","restock","demand","deadline_days","deadline_day","rfq_id","planning_day")
         world["case"] = {key: case[key] for key in retained if key in case}
         world["phase"] = "procurement"
     if enabled:

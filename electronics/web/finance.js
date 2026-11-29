@@ -144,7 +144,7 @@ function renderCashFlow(){
 function renderRecentTransactions(){
   const {last_purchase:purchase,last_sale:sale}=financeState;
   const transaction=(title,data,fields)=>'<div><h4>'+title+'</h4>'+
-    (data?'<p>'+esc(data.product)+(data.vendor?' · '+esc(data.vendor):'')+'</p>'+
+    (data?'<p>'+esc(data.product_label??productLabel(data.product))+(data.vendor?' · '+esc(data.vendor):'')+'</p>'+
       fields.filter(([,key])=>data[key]!=null).map(([label,key])=>financeLine(label,rupiah(data[key]))).join(''):
       '<p>Belum ada transaksi tercatat.</p>')+'</div>';
   $('transactions').innerHTML=transaction('Pengadaan terakhir',purchase,[

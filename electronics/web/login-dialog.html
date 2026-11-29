@@ -1,0 +1,10 @@
+<dialog id="site-login" class="site-login" aria-labelledby="site-login-title">
+  <div class="site-login-heading"><div><p>AKSES PERUSAHAAN</p><h2 id="site-login-title">Masuk ke ruang kerja</h2></div><button type="button" id="site-login-close" aria-label="Tutup login">Tutup</button></div>
+  <p class="site-login-copy">Gunakan akun Anda. Ruang kerja ditentukan otomatis berdasarkan hak akses akun.</p>
+  <form id="site-login-form">
+    <label>Username<input name="username" autocomplete="username" required maxlength="120"></label>
+    <label>Password<input name="password" type="password" autocomplete="current-password" required maxlength="128"></label>
+    <label id="site-new-password" hidden>Password baru<input name="new_password" type="password" autocomplete="new-password" minlength="8" maxlength="128"></label>
+    <p id="site-login-message" role="status"></p><button type="submit" class="site-login-submit">Masuk</button>
+  </form>
+</dialog>

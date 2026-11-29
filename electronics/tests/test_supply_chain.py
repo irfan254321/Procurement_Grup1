@@ -1,3 +1,4 @@
+from approval_fixture import legacy_world
 """Capacity, route, allocation, and split-invoice business invariants."""
 import json
 from contextlib import closing
@@ -11,6 +12,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from approval_fixture import approve_pending
 from finance import vat
 import supply_chain
 
@@ -192,7 +194,7 @@ class SplitPurchaseIntegrationTests(unittest.TestCase):
     def test_thirty_unit_supply_shock_resumes_and_pays_each_invoice_once(self):
         server = self.server
         with patch.object(server, "predict", return_value=True):
-            world = server.new_world("supply")
+            world = legacy_world("supply")
             quote = None
             reservation = None
             paid_ids = set()
@@ -201,6 +203,7 @@ class SplitPurchaseIntegrationTests(unittest.TestCase):
                 cash_before, fund_before = world["cash"], world["fund"]
                 reserved_before = world["reserved"]
                 vat_before = world["tax"]["input_vat"]
+                approve_pending(world)
                 server.step(world, world["mode"])
                 event = world["history"][0] if world["history"] else {}
                 self.assertGreaterEqual(world["reserved"], -.00005)
@@ -266,22 +269,25 @@ class SplitPurchaseIntegrationTests(unittest.TestCase):
                 self.assertAlmostEqual(purchase[field], sum(o[field] for o in orders), places=4)
             balances = (world["cash"], world["fund"], world["reserved"], world["tax"]["input_vat"])
             world = self.persisted(world)
+            approve_pending(world)
             server.step(world, world["mode"])
             self.assertEqual((world["cash"], world["fund"], world["reserved"], world["tax"]["input_vat"]), balances)
 
     def test_positive_finance_prediction_cannot_spend_insufficient_budget(self):
         server = self.server
         with patch.object(server, "predict", return_value=True):
-            world = server.new_world("healthy")
+            world = legacy_world("healthy")
             world.update(phase="procurement", case={"product": "Laptop", "quantity": 0,
                                                     "restock": 10, "buy": False})
             for _ in range(150):
                 if world["phase"] == "finance":
                     break
+                approve_pending(world)
                 server.step(world, world["mode"])
             self.assertEqual(world["phase"], "finance")
             world["fund"] = 0
             cash = world["cash"]
+            approve_pending(world)
             server.step(world, world["mode"])
             self.assertEqual(world["history"][0]["title"], "Pembelian ditahan")
             self.assertEqual(world["cash"], cash)

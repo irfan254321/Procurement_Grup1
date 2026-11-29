@@ -14,12 +14,16 @@
   <div id="company-panel" class="company-panel" hidden></div>
   <section id="company-negotiations" aria-label="Area internal perusahaan" hidden>
     <form id="company-unlock" class="company-block" hidden>
-      <h2>Akses perusahaan</h2>
+      <h2>Login perusahaan</h2>
       <p id="company-unlock-help"></p>
+      <label for="company-username">Username perusahaan</label>
+      <input id="company-username" name="username" required autocomplete="username">
       <label for="company-password">Kata sandi perusahaan</label>
       <input id="company-password" name="password" type="password" required minlength="8" maxlength="128" autocomplete="current-password">
+      <label id="company-new-password-label" hidden>Password baru (wajib diganti saat login pertama)<input id="company-new-password" type="password" minlength="8" maxlength="128" autocomplete="new-password"></label>
       <button class="profile-button" id="company-unlock-submit" type="submit">Buka riwayat</button>
     </form>
+
     <p id="company-unlock-message" role="status"></p>
     <div id="company-private-data" hidden></div>
     <!-- biz-finance -->

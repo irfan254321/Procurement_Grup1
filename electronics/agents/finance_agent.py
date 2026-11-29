@@ -4,9 +4,21 @@ from domain import MIN_MARKUP
 from finance import vat, free_cash
 from supply_chain import active_order, activate_order, summarize_purchase
 from .base import hold_restock, record_receipt, restock_funds, rupiah
+from .procurement_agent import mark_review, plan_amounts
+from . import approval
 
 
 def finance(ctx, w, c, p, q, rng, mode, opening):
+    draft = w.get("procurement_drafts", {}).get(c.get("rfq_id"))
+    if c.get("human_authorized"):
+        issues = approval.problems(w, draft) if draft and draft["state"] == "approved" else ["Persetujuan tidak aktif."]
+        if issues:
+            if draft:
+                draft.update(state="stale", reasons=issues, revision=draft["revision"] + 1)
+            mark_review(w, "stale")
+            ctx.record(w, "finance", "Rencana perlu revisi", " ".join(issues))
+            w["phase"] = "buyer"
+            return
     if not c.get("orders"):
         # A saved pre-upgrade quote can still complete without inventing freight.
         goods = round(c["agreed"] * c["restock"], 2)
@@ -16,11 +28,13 @@ def finance(ctx, w, c, p, q, rng, mode, opening):
                          "invoice": round(goods + vat(goods), 4), "lead_days": 1,
                          "route": {"name":"Penawaran tersimpan", "path":[c["vendor"],"Gudang BIZ"]}}]
     quantity = c.get("planned_quantity", c["restock"])
-    cost = c["total"] = round(sum(order["cost"] for order in c["orders"]), 4)
+    amounts = plan_amounts(c["orders"])
+    cost = c["total"] = amounts["cost"]
     cash_free = free_cash(w)
-    invoice = round(sum(order["invoice"] for order in c["orders"]), 4)
+    invoice = amounts["invoice"]
     available = restock_funds(w)
-    revenue = round(p["retail"]*quantity,2)
+    retail = c.get("purchase_retail", p["retail"])
+    revenue = round(retail * quantity, 4)
     features = [cost,available,revenue]
     profit = round(revenue-cost,2)
     enough_cash = invoice <= cash_free - w["reserved"]
@@ -37,25 +51,44 @@ def finance(ctx, w, c, p, q, rng, mode, opening):
     model_agrees = ctx.predict("finance", features) == approved
     if not model_agrees:
         reasons.append("Prediksi model berbeda. Keputusan memakai perhitungan kas, anggaran, dan margin.")
-    w["last_purchase"] = {"product":p["name"],"vendor":c["vendor"],"quantity":quantity,
-                          "unit_cost":c["agreed"],"retail":p["retail"],"cost":cost,
+    trace = c.setdefault("plan_trace", {})
+    trace["finance"] = {
+        **amounts, "fund": w["fund"], "available": available,
+        "cash_after_reservations": round(cash_free - w["reserved"], 4),
+        "shortfall": max(0, round(invoice - available, 4)), "revenue": revenue, "profit": profit,
+        "minimum_markup": MIN_MARKUP - 1, "source": "finance",
+        "checks": {"cash": enough_cash, "budget": enough_fund, "profit": enough_profit},
+    }
+    decision = trace["decision"] = {"state": "approved" if approved else "held", "tick": w["tick"],
+                                    "reasons": (["Kas, anggaran, dan target laba terpenuhi."] if approved else []) + reasons}
+    mark_review(w, decision["state"])
+    if approved and c.get("rfq_id") and not c.get("human_authorized"):
+        approval.submit(w, c)
+        ctx.record(w, "finance", "Menunggu persetujuan Direktur BIZ",
+                   "Rencana lolos pemeriksaan Keuangan dan menunggu keputusan manusia.", vector=features)
+        w["phase"] = "buyer"
+        return
+    w["last_purchase"] = {"product":p["name"],"product_label":p.get("display_name", p["name"]),
+                          "vendor":c["vendor"],"quantity":quantity,
+                          "unit_cost":c["agreed"],"retail":retail,"cost":cost,
                           "revenue":revenue,"profit":profit,"available":available,"vat":vat(cost),"invoice":invoice,
                           "free_cash":cash_free,"fund":w["fund"],
-                          "profit_per_unit":round(p["retail"]-c["agreed"],2),
+                          "profit_per_unit":round(retail-c["agreed"],4),
                           "status":"Dana dicadangkan" if approved else "Ditahan"}
     detail = (f"{len(c['orders'])} pesanan pemasok · {quantity} unit · biaya barang dan ongkir {rupiah(cost)}. "
-              f"Harga jual {rupiah(p['retail'])}/unit · omzet jika semua laku {rupiah(revenue)} · laba kotor proyeksi {rupiah(profit)}. ")
+              f"Harga jual {rupiah(retail)}/unit · omzet jika semua laku {rupiah(revenue)} · laba kotor proyeksi {rupiah(profit)}. ")
     ctx.record(w,"finance","Pembelian disetujui" if approved else "Pembelian ditahan",
            detail + " ".join(reasons),vector=features)
     if approved:
         w["purchase_count"] += 1
         batch_id = f"PO-{w['purchase_count']:05d}"
+        decision["po"] = batch_id
         c.update(batch_id=batch_id, planned_quantity=quantity)
         for index, order in enumerate(c["orders"]):
-            order.update(id=f"{batch_id}-{index+1}", product=p["name"],
+            order.update(id=f"{batch_id}-{index+1}", product=p["name"], product_label=p.get("display_name", p["name"]),
                          invoice_original=order["invoice"], dispatch_day=w["day"],
                          arrival_day=w["day"] + order["lead_days"],
-                         deadline_day=w["day"] + c.get("deadline_days", 12), status="reserved")
+                         deadline_day=c.get("deadline_day", w["day"] + c.get("deadline_days", 12)), status="reserved")
             supplier = w["suppliers"][order["vendor"]]
             supplier["stock"][p["name"]] -= order["quantity"]
             supplier["capacity_remaining"] -= order["quantity"]
@@ -65,6 +98,8 @@ def finance(ctx, w, c, p, q, rng, mode, opening):
         w["fund"] = round(w["fund"]-invoice,4)
         activate_order(c, c["orders"][0])
         summarize_purchase(w)
+        if draft := w.get("procurement_drafts", {}).get(c.get("rfq_id")):
+            draft.update(state="committed", revision=draft["revision"] + 1, po=batch_id)
     elif not enough_cash or not enough_fund:
         hold_restock(w, p["name"], quantity, invoice, c.get("deadline_days", 12))
     else:

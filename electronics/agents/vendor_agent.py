@@ -29,9 +29,18 @@ def vendor_reply(ctx, w, c, p, q, rng, mode, opening):
     accept = ctx.record(w, "vendor", f"Putaran {c['round']} · jawaban vendor",
                     f"{c['vendor']} meninjau {rupiah(price)} per unit.",
                     vector=[price, c["floor"], c.get("quote_quantity", c["restock"]), c["cap"]])
-    if price >= c["floor"] and c.get("quote_quantity", c["restock"]) <= c["cap"] and accept:
+    if "calendar" in w:
+        from predictive import response_probability
+        chance=response_probability(price/max(.01,c["floor"]),c.get("quote_quantity",c["restock"]),c["cap"],c["round"])
+        accept=rng.random()<chance
+    if "calendar" in w:w["history"][0]["response_prediction"]=c.get("response_prediction")
+    eligible = c["floor"] <= price <= c["ceiling"] and 0 < c.get("quote_quantity", c["restock"]) <= c["cap"]
+    # The model may negotiate earlier, while the final round uses the vendor's
+    # configured price/capacity limits for models outside its training prices.
+    if eligible and (accept or c["round"] >= NEGOTIATION_ROUNDS):
         c["agreed"] = price
-        w["history"][0]["detail"] += " Vendor menerima tawaran."
+        w["history"][0]["detail"] += (" Vendor menerima tawaran." if accept else
+                                    " Vendor menerima di putaran terakhir karena harga dan jumlah memenuhi batas.")
         meeting(w, "vendor", "accept", price)
         w["phase"] = "vendor_result"
     else:
@@ -50,6 +59,16 @@ def packing(ctx, w, c, p, q, rng, mode, opening):
 
 
 def shipping(ctx, w, c, p, q, rng, mode, opening):
+    if "calendar" in w:
+        from predictive import environment_risk
+        for order in c.get("orders",[]):
+            if order.get("outcome_scheduled"):continue
+            order["outcome_scheduled"]=True
+            order["promised_day"]=order["arrival_day"]
+            delay=environment_risk(order["route"].get("risk_features",[0,0,order["quantity"],3,15,1]))[0]
+            order["dispatch_day"]=w["day"]
+            order["arrival_day"]=max(order["arrival_day"],w["day"]+order["lead_days"])+(rng.randint(1,2) if rng.random()<delay else 0)
+
     for order in c.get("orders", []):
         order["status"] = "shipping"
     ctx.record(w,"vendor","Barang dalam perjalanan",f"{len(c.get('orders',[])) or 1} kiriman pemasok menuju Gudang BIZ; diterima menurut urutan ETA simulasi.")

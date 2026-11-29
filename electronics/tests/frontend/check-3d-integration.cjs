@@ -19,6 +19,7 @@ function element(tag = '') {
     getContext: kind => kind === '2d' ? {} : null,
     append(...children) { this.children.push(...children); },
     appendChild(child) { this.append(child); },
+    remove() { this.removed=true; },
     replaceChildren(...children) { this.children = children; },
     insertAdjacentHTML(_, markup) { this.innerHTML += markup; },
     setAttribute(name, value) { attributes.set(name, String(value)); },
@@ -91,6 +92,15 @@ function fixture() {
 
 async function checkStages() {
   const three = await import('../../web/three/three.module.min.js');
+  const {buildDecorativePavilion,ROAD_Z,ROAD_WIDTH,MEADOW_SIZE}=await import('../../web/district-scenery.mjs');
+  const pavilion=buildDecorativePavilion(new three.Scene());
+  const pavilionBounds=new three.Box3().setFromObject(pavilion);
+  assert.equal(pavilion.position.x,0);assert.equal(pavilion.position.z,-25,'Decoration belongs behind CloudSoft.');
+  assert.ok(pavilionBounds.max.z<ROAD_Z[0]-ROAD_WIDTH/2-.5);
+  assert.ok(pavilionBounds.min.z>=-MEADOW_SIZE.depth/2);
+  const roofShells=[];pavilion.traverse(node=>{assert.equal(node.userData.role,undefined);if(node.userData.roofShell)roofShells.push(node);});
+  assert.equal(roofShells.length,2);
+  for(const roof of roofShells){const normals=roof.geometry.getAttribute('normal');let up=0;for(let i=0;i<normals.count;i++)up+=normals.getY(i);assert.ok(up/normals.count>.2,'Green shells must face upward for lighting.');}
   const {districtBounds,fitDistrictCamera,deliveryPath,shipmentMotion,shipmentPose}=await import('../../web/district-3d.mjs');
   for(const aspect of [.6,1,16/9,2.5]){
     const camera=new three.OrthographicCamera(-1,1,1,-1,.2,100);
@@ -131,11 +141,11 @@ async function checkStages() {
   assert.ok(motion.delivery.points.some(point => point.equals(departure.position)), 'The delivery leg should revisit the carrier terminal.');
   assert.equal(arrival.phase, 'arrived');
   assert.ok(arrival.position.equals(route.at(-1)), 'Carrier deliveries and direct deliveries end at Gudang BIZ.');
-  const { buildRoomStage, roomSeats, showroomPositions } = await import('../../web/room-stage.mjs');
+  const { buildRoomStage, roomSeats, showroomPositions, sellerBooths } = await import('../../web/room-stage.mjs');
   const { createCharacter }=await import('../../web/character-3d.mjs');
   const renderModule = await import('../../web/room-3d.mjs');
   assert.equal(typeof renderModule.createRoom3D, 'function');
-  const {planRoomPresence,sampleRoomPresence,roomEntrance}=renderModule;
+  const {planRoomPresence,sampleRoomPresence,roomEntrance,frameRoomCamera,pickShowroomBooth}=renderModule;
   for(const role of ['vendor','carrier']){
     for(const home of [[3.02,3.78],[7.5,5.6]]){
       const outgoing=planRoomPresence(home,roomEntrance,1000,180);
@@ -158,23 +168,27 @@ async function checkStages() {
 
   assert.equal(showroomPositions.buyer.length, 3);
   assert.equal(showroomPositions.seller.length, 3);
-  for (const role of ['buyer', 'seller', 'stock', 'finance', 'procurement', 'deal', 'vendor', 'carrier']) {
-    assert.ok(roomSeats[role]['staff-0'], role + ' must have an occupied workstation');
+  for (const role of ['buyer', 'seller', 'stock', 'finance', 'procurement', 'deal', 'vendor', 'carrier', 'director']) {
+    assert.ok(roomSeats[role][role==='seller'?'staff-2':'staff-0'], role + ' must have an occupied workstation');
     const scene = new three.Scene();
     const stage = buildRoomStage(three, scene, { floor: '#ededed', color: '#72b2ad' }, role);
     assert.equal(stage.parent, scene);
     const tasks={
       buyer:[[7.9,2.4],[6.6,4.2],[1.4,3.9],[8.75,3.9]],
-      seller:[[3.1,4.4],[7.1,5.3],[4.9,2.6]],
+      seller:[[5.8,3.5],[7.6,11.02],[2.5,8.34],[4.9,7.45],
+        ...sellerBooths.flatMap(({x,z})=>[[x,z+1.18],[x-.7,z+1.53],[x+.55,z+1.53]])],
       stock:[[3.5,4.4],[9.2,6.3],[5.4,2.7]],
+      procurement:[[4.45,5.22],[5.03,6.97]],
       vendor:[[7.5,5.6],[5.5,4.5],[9.6,6.7]],
       carrier:[[7.5,5.6],[9.3,6.2]],
     };
-    const destinations=[roomEntrance,...Object.values(roomSeats[role]).map(seat=>[seat.x,seat.z]),...(tasks[role]??[])];
+    const entrance=stage.userData.entrance??roomEntrance;
+    const destinations=[entrance,...Object.values(roomSeats[role]).map(seat=>[seat.x,seat.z]),...(tasks[role]??[])];
     const footprints=stage.userData.walkObstacles;
     assert.ok(footprints.length>0,role+' must register its physical furniture.');
+    if(['procurement','director'].includes(role))assert.ok(stage.userData.planBoard?.isMesh,'Procurement has a physical board.');
     for(const from of destinations)for(const to of destinations){
-      const motion=planRoomPresence(from,to,0,0,footprints);
+      const motion=planRoomPresence(from,to,0,0,footprints,stage.userData.walkBounds);
       assert.ok(motion,role+' must find a route to its workstations and entrance.');
       const start=motion.points[0],end=motion.points.at(-1);
       const contains=(point,box)=>point[0]>box.minX&&point[0]<box.maxX&&point[1]>box.minZ&&point[1]<box.maxZ;
@@ -198,15 +212,35 @@ async function checkStages() {
     const bounds = new three.Box3().setFromObject(stage);
     const width = bounds.max.x - bounds.min.x;
     const depth = bounds.max.z - bounds.min.z;
-    assert.ok(width >= 11 && width < 12, role + ' room must remain inside the stage.');
-    assert.ok(depth >= 8 && depth < 9, role + ' room must remain inside the stage.');
+    const expectedSize=role==='seller'?[20,14]:[11,8];
+    assert.ok(width >= expectedSize[0] && width < expectedSize[0]+1, role + ' room must remain inside the stage.');
+    assert.ok(depth >= expectedSize[1] && depth < expectedSize[1]+1, role + ' room must remain inside the stage.');
     assert.ok(bounds.max.y > 2 && bounds.max.y < 3, role + ' room must have visible walls.');
     if (role === 'seller') {
-      const laptop = stage.getObjectByName('Laptop');
-      stage.userData.setStock([{ name: 'Laptop', units: 0 }]);
-      assert.equal(laptop.visible, false, 'A sold-out item must disappear from its 3D display.');
-      stage.userData.setStock([{ name: 'Laptop', units: 2 }]);
-      assert.equal(laptop.visible, true, 'A restocked item must return to its 3D display.');
+      const products=sellerBooths.flatMap(({category})=>[0,1,2].map(index=>({
+        name:category+' '+index,category,display_name:category+' demo '+index,units:index,
+      })));
+      stage.userData.setStock(products);
+      const camera=new three.OrthographicCamera();
+      frameRoomCamera(camera,role);
+      scene.updateMatrixWorld(true);
+      assert.equal(footprints.filter(box=>box.kind==='booth').length,3);
+      for(const {category,x,z} of sellerBooths){
+        const counter=stage.getObjectByName('Booth '+category);
+        assert.equal(counter.children.filter(item=>item.userData.stockDisplay).length,3);
+        const empty=counter.getObjectByName(category+' demo 0');
+        const available=counter.getObjectByName(category+' demo 1');
+        assert.equal(empty.visible,true,'Display model stays visible when its sale stock runs out.');
+        assert.equal(empty.userData.stockAvailable,false);
+        assert.equal(available.userData.stockAvailable,true);
+        const projected=new three.Vector3(x,.9,z+.45).project(camera);
+        assert.equal(pickShowroomBooth(camera,stage,new three.Vector2(projected.x,projected.y)),category,
+          'A click on the counter must select its booth.');
+      }
+      for(const x of [bounds.min.x,bounds.max.x])for(const z of [bounds.min.z,bounds.max.z]){
+        const projected=new three.Vector3(x,0,z).project(camera);
+        assert.ok(Math.abs(projected.x)<1&&Math.abs(projected.y)<1,'The larger store fits the camera.');
+      }
     }
     if (role === 'stock') {
       const cartons = stage.getObjectByName('Kardus persediaan');
@@ -217,6 +251,14 @@ async function checkStages() {
     }
   }
   const worker = createCharacter({role:'finance',gender:'female',variant:1,briefcase:false});
+  const labelCamera=new three.OrthographicCamera(-9.4,9.4,5.5,-5.5,.1,80);
+  renderModule.frameRoomCamera(labelCamera,'finance');
+  const labelBefore=renderModule.roomAgentLabelPoint(worker,labelCamera,true).clone();
+  for(const time of [1,2,3,4]){
+    worker.animate('present',time,{seated:true});
+    assert.ok(renderModule.roomAgentLabelPoint(worker,labelCamera,true).distanceTo(labelBefore)<1e-9,
+      'A seated worker must not shake its clickable label while breathing or working.');
+  }
   assert.equal(worker.root.userData.hairStyle,'bun');
   worker.animate('type',1,{seated:true,reducedMotion:true});
   assert.ok(worker.pelvis.position.y<.6);
@@ -292,7 +334,50 @@ async function checkCompanyStatus() {
   }
 }
 
+async function checkRealPageStartup(){
+  const html=fs.readFileSync(path.join(web,'index.html'),'utf8');
+  const nodes=new Map([...html.matchAll(/<([\w-]+)\b([^>]*\bid="([^"]+)"[^>]*)>/g)].map(match=>{
+    const node=element(match[1]);node.hidden=/\bhidden\b/.test(match[2]);return [match[3],node];
+  }));
+  const get=id=>nodes.get(id)??null;
+  assert.equal(get('supplier-list'),null,'Removed panels must be absent, not fabricated by the DOM fixture.');
+  const {state,metadata}=fixture();state.visual_only=true;
+  state.case=null;state.queue=[];state.customer_results=[];
+  const tabs=[...html.matchAll(/data-tab="([^"]+)"/g)].map(match=>({...element('button'),dataset:{tab:match[1]}}));
+  let ready,reads=0,boots=0;
+  const context=vm.createContext({document:{body:{dataset:{}},getElementById:get,createElement:element,activeElement:null,
+    querySelectorAll:selector=>selector==='.tab'?tabs:[],querySelector:()=>null,
+    addEventListener(type,fn){if(type==='DOMContentLoaded')ready=fn;}},
+    window:{scrollTo(){},addEventListener(){}},sessionStorage:{getItem:()=>null},requestAnimationFrame(){},
+    setInterval(){},clearInterval(){},setTimeout(){},clearTimeout(){},performance:{now:()=>0},
+    on3DBoot(){boots++;},fetch:async route=>{reads++;assert.ok(['/api/world','/api/models'].includes(route));return {ok:true,json:async()=>route==='/api/world'?state:metadata};},
+  });
+  for(const match of html.matchAll(/<script defer src="\/([^"]+)"/g))vm.runInContext(fs.readFileSync(path.join(web,match[1]),'utf8'),context,{filename:match[1]});
+  assert.equal(typeof ready,'function','Every production script must finish evaluation.');
+  vm.runInContext('activateDistrict=()=>on3DBoot()',context);
+  await ready();
+  assert.equal(get('error').textContent,'','The actual page must initialize without missing-element errors.');
+  assert.equal(reads,2);assert.equal(boots,1,'Startup must reach the Three.js boot path.');
+  assert.equal(get('clock').textContent,'Giliran 30');
+  assert.equal(get('markers').children.length,11,'Six floors, two fixture suppliers and three carriers must be selectable.');
+  const dialog=get('agent-task-dialog');dialog.showModal=()=>{dialog.open=true;};dialog.close=()=>{dialog.open=false;};
+  // Exercise every visible staff label with only public data and the actual page IDs.
+  // These clicks must not depend on rendering private or legacy inspector panels.
+  for(const marker of get('markers').children){
+    marker.onclick();
+    const people=vm.runInContext("roomRoster.filter(person=>!person.id.startsWith('customer-')).map(person=>({id:person.id,job:person.job}))",context);
+    for(const person of people){
+      get('floor-drawing').onclick({target:{closest:selector=>selector==='[data-person]'?{dataset:{person:person.id}}:null}});
+      assert.equal(dialog.open,true,marker.dataset.role+' '+person.job+' must open tasks');
+      assert.equal(get('agent-task-title').textContent,person.job);
+      assert.equal((get('agent-task-content').innerHTML.match(/<li>/g)??[]).length,3);
+      dialog.close();
+    }
+  }
+}
+
 async function check() {
+  await checkRealPageStartup();
   await checkCompanyStatus();
   await checkStages();
   const { state, metadata } = fixture();
@@ -312,6 +397,10 @@ async function check() {
   let autoResetStatus = 200;
   const actions = [];
   const timerDelays = [];
+  const timerCallbacks = [];
+  let auth = null;
+  let demoAuth = null;
+  let pendingWorldRead = null;
   const document = {
     getElementById: get,
     createElement: element,
@@ -322,29 +411,46 @@ async function check() {
     document,
     window: { scrollTo() {}, addEventListener() {} },
     confirm: () => true,
+    sessionStorage: {
+      getItem: key => {
+        const session=key==='biz.demo.auth'?demoAuth:auth;
+        return session ? JSON.stringify(session) : null;
+      },
+      setItem: (key, value) => { if(key==='biz.demo.auth')demoAuth=JSON.parse(value); else auth=JSON.parse(value); },
+      removeItem: key => { if(key==='biz.demo.auth')demoAuth=null; else auth=null; },
+    },
     fetch: async (route, options) => {
       fetchCount++;
+      if(route==='/api/world'&&pendingWorldRead)await pendingWorldRead;
       if (options?.method === 'POST') actions.push(route);
       if (route === '/api/reset/auto' && autoResetStatus === 404) {
         return { ok: false, status: 404, json: async () => ({ error: 'Aksi tidak tersedia.' }) };
+      }
+      if(route==='/api/auth/login'){
+        return {ok:true,json:async()=>({token:'demo-token',user:{role:'simulator_admin',username:'simulator',must_change_password:false}})};
+      }
+      if(route==='/api/simulation/control'){
+        state.simulation={...state.simulation,...JSON.parse(options.body)};
+        return {ok:true,json:async()=>state.simulation};
       }
       if (route.startsWith('/api/memory/'))return {ok:true,json:async()=>({memory:[]})};
       return { ok: true, json: async () => route.endsWith('models') ? metadata : state };
     },
     requestAnimationFrame() {},
     performance: { now: () => 100 },
-    setTimeout(_, delay) { timerDelays.push(delay); },
+    setTimeout(callback, delay) { timerDelays.push(delay); timerCallbacks.push(callback); },
     clearTimeout() {},
   });
 
   // Read scripts in page order so this catches missing scripts and integration dependencies.
   const html = fs.readFileSync(path.join(web, 'index.html'), 'utf8');
   assert.doesNotMatch(html, /data-company-tab=/, 'Operational tabs belong in the company portal.');
-  assert.match(html, /data-tab="control-tower"/);
+  assert.doesNotMatch(html, /data-tab="control-tower"/);
+  assert.doesNotMatch(html, /id="inspector"|id="shelves"|id="supplier-section"|id="director-open"/);
   const scripts = [...html.matchAll(/<script defer src="\/([^"]+)"/g)].map(match => match[1]);
   assert.ok(scripts.includes('room-jobs.js'));
   assert.ok(scripts.indexOf('company-dashboard.js') >= 0 && scripts.indexOf('company-dashboard.js') < scripts.indexOf('interiors.js'));
-  for (const file of scripts) {
+  for (const file of scripts.filter(file=>!['director-workspace.js','workspace-portal.js'].includes(file))) {
     if(file==='interiors.js'){
       await new Promise(resolve => setImmediate(resolve));
       assert.equal(fetchCount,0,'Startup must wait while the interior script is loading.');
@@ -353,7 +459,16 @@ async function check() {
   }
   assert.equal(typeof ready,'function');
   await ready();
-  assert.equal(fetchCount,3);
+  assert.equal(fetchCount,2,'Public startup reads the world and model metadata without requesting private agent memory.');
+  assert.equal(get('reset').hidden,false,'Reset is visible and opens simulator sign-in when needed.');
+  assert.equal(get('scenario').disabled,false,'Scenario selection is available before signing in.');
+  await get('step').onclick();
+  await timerCallbacks.at(-1)();
+  assert.equal(actions.length,0,'Public refresh and automatic polling never advance or reset the world.');
+  assert.equal(timerDelays.at(-1),2000);
+  auth={token:'test-admin-token',user:{role:'simulator_admin',must_change_password:false}};
+  vm.runInContext('simulationControls()',context);
+  assert.equal(get('reset').hidden,false);
   assert.equal(get('error').textContent, '');
   assert.equal(get('scenario').value, 'auto');
   assert.match(get('scenario-current').textContent, /Sesi otomatis.*dana terbatas/);
@@ -424,39 +539,88 @@ async function check() {
 
   const markers = get('markers').children;
   assert.equal(markers.length, 11);
+  assert.equal(markers.filter(marker=>marker.dataset.role==='buyer').length,0);
   assert.deepEqual(markers.filter(marker=>marker.className.includes('carrier-marker')).map(marker=>marker.dataset.role),
     ['JNE','J&T Cargo','Pos Logistik Indonesia']);
   for (const marker of markers) {
     marker.onclick();
     assert.equal(get('map').hidden, true);
     assert.match(get('floor-drawing').innerHTML, /<svg\b/, 'Draw an SVG room when WebGL is unavailable.');
-    assert.match(get('floor-roster').innerHTML, /Agent/, 'Show agent labels in the roster.');
+    assert.match(get('floor-roster').innerHTML, marker.dataset.role==='director'?/Direktur BIZ/:/Agent/);
+    if(marker.dataset.role==='director')assert.doesNotMatch(get('floor-agent').innerHTML,/Model ·/);
   }
 
-  markers[0].onclick();
-  const lobby = get('floor-drawing').innerHTML;
+  markers.find(marker=>marker.dataset.role==='seller').onclick();
+  const shop = get('floor-drawing').innerHTML;
+  assert.match(get('floor-title').textContent, /Lantai 1 · BIZ Store/);
+  assert.match(get('floor-roster').innerHTML,/Agent Resepsionis/);
+  assert.match(get('floor-roster').innerHTML,/Agent Penjual/);
   assert.equal(get('floor-showroom').hidden,false);
   for(const name of ['Laptop','Monitor','Printer'])assert.match(get('floor-showroom').innerHTML,new RegExp(name));
-  assert.match(get('floor-showroom').innerHTML,/Monitor.*Stok habis/);
   assert.match(get('floor-showroom').innerHTML,/Rp1[.]500[.]000/);
-  assert.match(lobby, /customer-22"/);
-  assert.doesNotMatch(lobby, /customer-(8|11|12|21|23)"/);
+  const boothDialog=get('booth-catalogue');let boothOpens=0;
+  boothDialog.showModal=()=>{boothDialog.open=true;boothOpens++;};boothDialog.close=()=>{boothDialog.open=false;};
+  vm.runInContext("world.products[1].brand='Lenovo';world.products[1].model='L24i-40'",context);
+  let stopped=0,prevented=0;
+  const clickBoothLabel=(category,tagName='SPAN')=>get('floor-drawing').onclick({
+    target:{tagName,closest:selector=>selector==='[data-booth-label]'?{dataset:{boothLabel:category}}:null},
+    preventDefault(){prevented++;},stopPropagation(){stopped++;},
+  });
+  clickBoothLabel('Monitor');
+  assert.match(get('booth-catalogue-products').innerHTML,/Lenovo/);
+  assert.match(get('booth-catalogue-products').innerHTML,/L24i-40/);
+  assert.match(get('booth-catalogue-products').innerHTML,/Habis/);
+  boothDialog.close();clickBoothLabel('Monitor','STRONG');
+  assert.equal(boothOpens,2,'Clicking the already selected booth must reopen its product details.');boothDialog.close();
+  for(const category of ['Laptop','Printer']){
+    clickBoothLabel(category,'BUTTON');
+    assert.equal(get('booth-catalogue-title').textContent,'Booth '+category);
+    assert.equal(boothDialog.open,true);boothDialog.close();
+  }
+  assert.equal(stopped,4);assert.equal(prevented,4);
+  assert.equal(get('floor-plan-pin').removed,true,'The store must not retain a floating procurement-board label.');
+  // Keyboard activation follows the same label route, without a renderer callback.
+  get('floor-drawing').onkeydown({key:'Enter',target:{closest:()=>({dataset:{boothLabel:'Monitor'}})},preventDefault(){},stopPropagation(){}});
+  assert.equal(get('booth-catalogue-title').textContent,'Booth Monitor');assert.equal(boothDialog.open,true);boothDialog.close();
+  assert.match(get('floor-showroom').innerHTML,/Monitor.*Stok habis/);
+  assert.match(get('floor-drawing').innerHTML,/Agent Kasir/);
+  const taskDialog=get('agent-task-dialog');let taskOpens=0;taskDialog.showModal=()=>{taskDialog.open=true;taskOpens++;};taskDialog.close=()=>{taskDialog.open=false;};
+  get('floor-drawing').onclick({target:{closest:selector=>selector==='[data-person]'?{dataset:{person:'staff-2'}}:null}});
+  assert.equal(get('agent-task-title').textContent,'Agent Kasir');
+  assert.match(get('agent-task-content').innerHTML,/pembayaran/);assert.match(get('agent-task-content').innerHTML,/bukti transaksi/);
+  assert.equal(taskDialog.open,true);taskDialog.close();
+  assert.match(shop, /customer-22"/);
+  assert.match(shop, /customer-21"/);
+  assert.doesNotMatch(shop, /customer-(8|11|12|23)"/);
+  assert.match(get('floor-facts').innerHTML, /Antre di lobi/);
+  assert.match(get('floor-facts').innerHTML, /Sedang dilayani · Kasir/);
   assert.doesNotMatch(get('floor-facts').innerHTML, /Menunggu stok/);
 
-  markers[1].onclick();
-  const shop = get('floor-drawing').innerHTML;
-  assert.equal(get('floor-showroom').hidden,false);
   state.products[1].units=5;
   vm.runInContext('renderInterior()',context);
   assert.match(get('floor-showroom').innerHTML,/Monitor.*5 unit tersedia/);
-  assert.match(shop, /customer-21"/);
-  assert.doesNotMatch(shop, /customer-(8|23)"/);
+  const originalCase=state.case, originalQueue=state.queue, originalHistory=state.history;
+  state.case={...originalCase,product:'Laptop',visit_intent:'consult',buy:false};
+  state.queue=[{id:31,quantity:1,product:'Monitor',visit_intent:'browse'},
+    {id:32,quantity:1,product:'Printer',visit_intent:'buy'}];
+  state.history=[{tick:state.tick,role:'stock',title:'Pemeriksaan barang',
+    inspection:{state:'inspected',accepted:2,product:'Laptop'}},...originalHistory];
+  vm.runInContext('renderInterior()',context);
+  assert.match(get('floor-roster').innerHTML,/Menjelaskan Laptop ke Pelanggan 21/);
+  assert.match(get('floor-roster').innerHTML,/Mengisi booth · 2 × Laptop/);
+  assert.match(get('floor-facts').innerHTML,/Pelanggan 21.*Bertanya kepada Penjual · Booth Laptop/);
+  assert.match(get('floor-facts').innerHTML,/Pelanggan 31.*Lihat-lihat di booth · Booth Monitor/);
+  assert.match(get('floor-facts').innerHTML,/Pelanggan 32.*Antre kasir/);
+  assert.equal(vm.runInContext("floorJobs('seller',null,false,world)['staff-1'].prop",context),'laptop');
+  state.case=originalCase;state.queue=originalQueue;state.history=originalHistory;
 
-  markers[2].onclick();
+  markers.find(marker=>marker.dataset.role==='stock').onclick();
   assert.equal(get('floor-showroom').hidden,true);
   assert.match(get('floor-roster').innerHTML, /Agent[^<]*(?:Gudang|Penerimaan)/);
   assert.match(get('floor-drawing').innerHTML, /Agent[^<]*(?:Gudang|Penerimaan)/);
   assert.doesNotMatch(get('floor-roster').innerHTML, /\b(?:Raka|Dewi|Fajar)\b/);
+  get('floor-drawing').onclick({target:{closest:selector=>selector==='[data-person]'?{dataset:{person:'staff-1'}}:null}});
+  assert.equal(get('agent-task-title').textContent,'Agent Penerimaan Gudang');assert.match(get('agent-task-content').innerHTML,/kondisi barang/);taskDialog.close();
   state.tick++;
   state.history = [{
     tick: state.tick,
@@ -492,7 +656,11 @@ async function check() {
   }
 
   const companyMarker = key => markers.find(marker => marker.dataset.role === key);
-  const selectAgent = id => get('floor-roster').onclick({target:{closest:()=>({dataset:{person:id}})}});
+  const selectAgent = id => {
+    get('floor-roster').onclick({target:{closest:()=>({dataset:{person:id}})}});
+    // Legacy hidden inspector content is refreshed on the next world render.
+    vm.runInContext('renderInterior()',context);
+  };
   const selectCompanyTab = key => {
     const button = companyTabs.find(tab => tab.dataset.companyTab === key);
     get('company-nav').onclick({ target: { closest: () => button } });
@@ -558,7 +726,7 @@ async function check() {
   vm.runInContext('render(); playing=true; schedule(); playing=false;', context);
   assert.match(get('live-scene').innerHTML, /JNE/);
   assert.match(get('live-scene').innerHTML, /CloudSoft Corp\./);
-  assert.equal(timerDelays.at(-1), 5200, 'Autoplay should allow time for the carrier pickup and delivery animation.');
+  assert.equal(timerDelays.at(-1), 2000, 'The browser observes the single server clock every two seconds; animation never owns simulation timing.');
 
   selectCompanyTab('room');
   selectAgent('staff-1');
@@ -649,7 +817,41 @@ async function check() {
       name+' repopulates when the company comes online.');
   }
 
-  console.log('Checked district framing, carrier pickup and delivery, company dashboards, stock, roster and SVG fallback.');
+  auth=null;
+  const dialog=get('demo-controls');
+  dialog.showModal=function(){this.open=true;};
+  dialog.close=function(){this.open=false;};
+  const form=get('demo-login');
+  form.elements={username:{value:'simulator'},password:{value:'fixture-password'},new_password:{value:''}};
+  form.reset=()=>{};
+  const beforeDemo=actions.length;
+  await get('reset').onclick();
+  assert.equal(dialog.open,true,'Reset opens sign-in directly from the district.');
+  assert.equal(actions.length,beforeDemo,'Opening sign-in does not reset the world.');
+  auth={token:'company-session',user:{role:'company_admin',company_slug:'biz'}};
+  await form.onsubmit({preventDefault(){},currentTarget:form});
+  assert.equal(dialog.open,false);
+  assert.equal(demoAuth.user.role,'simulator_admin');
+  assert.equal(auth.token,'company-session','Demo sign-in must leave the company session unchanged.');
+  assert.deepEqual(actions.slice(beforeDemo),['/api/auth/login','/api/reset/stock']);
+  state.simulation={running:true};
+  await get('demo-step').onclick();
+  assert.deepEqual(actions.slice(-2),['/api/simulation/control','/api/step/auto'],
+    'A demo step pauses the server clock before advancing exactly one turn.');
+  assert.equal(state.simulation.running,false);
+  let releaseWorldRead;
+  pendingWorldRead=new Promise(resolve=>{releaseWorldRead=resolve;});
+  const poll=vm.runInContext('advance()',context);
+  const beforePendingStep=actions.length;
+  const pendingStep=get('demo-step').onclick();
+  await get('demo-step').onclick();
+  assert.equal(actions.length,beforePendingStep,'Manual turns wait for the current world read.');
+  releaseWorldRead();
+  await Promise.all([poll,pendingStep]);
+  pendingWorldRead=null;
+  assert.deepEqual(actions.slice(beforePendingStep),['/api/step/auto'],
+    'A click during polling is retained and repeated clicks cannot submit a second turn.');
+  console.log('Checked district framing, carrier delivery, dashboards, stock, roster, SVG fallback, and demo sign-in/reset/manual step.');
 }
 
 check().catch(error => {

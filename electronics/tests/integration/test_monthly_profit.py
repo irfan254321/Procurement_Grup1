@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import agent
-from database import storage
+from database import storage, accounts
 from finance import SCALE
 
 FINANCE = "/api/companies/biz/finance"
@@ -19,8 +19,26 @@ class MonthlyProfitTests(unittest.TestCase):
         folder = self.enterContext(TemporaryDirectory())
         self.enterContext(patch.object(agent, "DB", Path(folder) / "district.sqlite3"))
         agent.initialize()
+        self.account_tokens = {}
+        self.simulator_token = self.login_user("simulator")
+        self.request("/api/simulation/control", {"running": False}, token=self.simulator_token)
+
+    def login_user(self, username):
+        if username in self.account_tokens:
+            return self.account_tokens[username]
+        credential = next(row for row in reversed(agent.INITIAL_CREDENTIALS) if row["username"] == username)
+        with agent.connect() as db, db:
+            status, body = accounts.authenticate(db, username, credential["password"])
+            self.assertEqual(status, 200)
+            token = body["token"]
+            status, _ = accounts.change_password(db, "Bearer " + token, credential["password"], "fixture-secret-123")
+            self.assertEqual(status, 200)
+        self.account_tokens[username] = token
+        return token
 
     def request(self, path, payload=None, *, token=None, method=None):
+        if token is None and path.startswith(("/api/step/", "/api/reset/")):
+            token = self.simulator_token
         handler = object.__new__(agent.Handler)
         handler.path = path
         results = []
@@ -35,10 +53,7 @@ class MonthlyProfitTests(unittest.TestCase):
         return results[0]
 
     def login(self, slug="biz", setup=True):
-        status, access = self.request("/api/companies/" + slug + "/access",
-                                      {"password": "finance-test-only", "setup": setup})
-        self.assertEqual(status, 200)
-        return access["token"]
+        return self.login_user("keuangan.biz" if slug=="biz" else "admin."+slug)
 
     def test_expenses_reduce_cash_and_tax_is_recognized_only_once(self):
         self.request("/api/reset/healthy")
@@ -73,7 +88,7 @@ class MonthlyProfitTests(unittest.TestCase):
         self.assertEqual(balance["assessed_tax_due"], 0)
 
     def test_legacy_totals_excluded_and_sales_recorded_after_month_rollover(self):
-        world = agent.new_world("healthy")
+        world = agent.new_world("healthy", calendar_enabled=False)
         del world["profit_report"]
         del world["cash_flow"]
         world.update(tick=99, day=29, sales=900, cogs=500)
@@ -100,7 +115,8 @@ class MonthlyProfitTests(unittest.TestCase):
         self.assertEqual(second["operating_expenses"], 0)
         self.assertEqual(sold["cash_flow"]["periods"][1]["customer_receipts"], sold["last_sale"]["total"])
         self.request("/api/reset/healthy")
-        self.assertEqual(self.request(FINANCE, token=token)[0], 401)
+        # A simulation reset clears transactions, not user identities or login sessions.
+        self.assertEqual(self.request(FINANCE, token=token)[0], 200)
         _, reset = self.request(FINANCE, token=self.login(setup=False))
         self.assertEqual(reset["profit_report"]["start_tick"], 0)
         self.assertEqual(len(reset["profit_report"]["periods"]), 1)
@@ -109,7 +125,7 @@ class MonthlyProfitTests(unittest.TestCase):
     def test_reports_and_writes_require_biz_session(self):
         vendor = self.login("techmart")
         self.assertEqual(self.request(FINANCE)[0], 401)
-        self.assertEqual(self.request(FINANCE, token=vendor)[0], 401)
+        self.assertEqual(self.request(FINANCE, token=vendor)[0], 403)
         payload = {"action": "expense", "kind": "payroll", "amount": 100_000}
         self.assertEqual(self.request(FINANCE, payload, token=vendor)[0], 401)
         self.assertEqual(self.request("/api/finance/expense", payload)[0], 404)
@@ -118,7 +134,7 @@ class MonthlyProfitTests(unittest.TestCase):
             self.assertTrue({"profit_report", "cash", "finance_series", "cash_flow", "last_sale"}.isdisjoint(public))
             self.assertEqual(set(public["tax"]), {"rate"})
         token = self.login()
-        self.assertEqual(self.request("/api/companies/biz/negotiations", token=token)[0], 200)
+        self.assertEqual(self.request("/api/companies/biz/negotiations", token=token)[0], 403)
         self.assertEqual(self.request(FINANCE, token=token)[0], 200)
         self.request("/api/companies/biz/logout", {}, token=token)
-        self.assertEqual(self.request(FINANCE, token=token)[0], 401)
+        self.assertEqual(self.request(FINANCE, token=token)[0], 403)
