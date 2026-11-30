@@ -14,7 +14,7 @@ const openUnifiedLogin=(()=>{
   let pending=null,busy=false,opener,generation=0;
   const company=()=>document.body?.dataset?.loginCompany??document.body?.dataset?.companyPath?.split('/').filter(Boolean)[0];
   function reset(){extra.hidden=true;form.elements.new_password.required=false;form.elements.username.readOnly=false;form.querySelector('[type="submit"]').textContent='Masuk';}
-  function revoke(session){if(session?.token)fetch('/api/auth/logout',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.token},body:'{}'}).catch(()=>{});}
+  function revoke(session){if(session?.token)fetch('/api/auth/logout',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.token},body:'{}'}).catch(()=>{});}
   document.querySelectorAll('[data-login-open]').forEach(button=>button.addEventListener('click',event=>{event.preventDefault();openUnifiedLogin(button);}));
   document.getElementById('site-login-close').onclick=()=>dialog.close();
   dialog.addEventListener('close',()=>{generation++;revoke(pending);pending=null;form.reset();reset();opener?.focus?.();});

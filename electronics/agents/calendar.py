@@ -28,13 +28,14 @@ def row(world, product, day=None):
     return world["daily_demand"].setdefault(key, dict(day=day, sku=product["name"],
         label=product.get("display_name",product["name"]), requested=0, sold=0, unfilled=0,
         opening_stock=product["units"], closing_stock=product["units"], revenue=0,
-        visitors=0, abandoned=0, closed=False, source="simulation"))
+        visitors=0, abandoned=0, substituted_in=0, substituted_out=0, closed=False, source="simulation"))
 
 def record(world, product, kind, units=0, customer=None, revenue=0):
     if "calendar" not in world:
         return
     entry = row(world, product)
-    if kind in {"requested","sold","unfilled","visitors","abandoned"}: entry[kind] += units
+    if kind in {"requested","sold","unfilled","visitors","abandoned","substituted_in","substituted_out"}:
+        entry[kind] = entry.get(kind, 0) + units
     entry["revenue"] = round(entry["revenue"]+revenue,4)
     entry["closing_stock"] = product["units"]
     world.setdefault("demand_events",[]).append(dict(day=world["day"], minute=world["calendar"]["minute"],
@@ -45,18 +46,26 @@ def close_day(world, day):
     for product in world["products"]:
         entry=row(world,product,day);entry["closed"]=True;entry["closing_stock"]=product["units"]
         product.setdefault("demand_observations",{})[str(day)] = entry["requested"]
-        product.setdefault("demand_dataset",{})[str(day)] = {k:entry[k] for k in ("requested","sold","unfilled")}
+        product.setdefault("demand_dataset",{})[str(day)] = {k:entry.get(k,0) for k in ("requested","sold","unfilled","substituted_in","substituted_out")}
+
+def abandon(world, customer, reason):
+    product = next(p for p in world["products"] if p["name"] == customer["product"])
+    record(world, product, "abandoned", 1, customer.get("id"))
+    previous = [result for result in world.get("customer_results", []) if result["id"] != customer.get("id")]
+    world["customer_results"] = [dict(id=customer.get("id"), product=customer["product"],
+        status="Batal · " + reason, day=world["day"], minute=world["calendar"]["minute"]), *previous[:19]]
 
 def advance(world):
     clock=world["calendar"]
     old=clock["minute"]
     total=old+clock.get("minutes_per_turn",MINUTES_PER_TURN)
     if old < 1020 <= total:
+        clock["minute"] = 1020
         for customer in world["queue"]:
-            product=next(p for p in world["products"] if p["name"]==customer["product"])
-            record(world,product,"abandoned",1,customer.get("id"))
+            abandon(world, customer, "toko tutup")
         world["queue"]=[]
         if world.get("phase")=="seller" and (world.get("case") or {}).get("id"):
+            abandon(world, world["case"], "toko tutup")
             world.update(case=None,phase="buyer")
         close_day(world,world["day"])
     while total >= 1440:
@@ -67,9 +76,7 @@ def advance(world):
     for customer in world["queue"]:
         waited=(world["day"]-customer.get("arrival_day",world["day"]))*1440+total-customer.get("arrival_minute",total)
         if waited>customer.get("patience_minutes",180):
-            product=next(p for p in world["products"] if p["name"]==customer["product"])
-            record(world,product,"abandoned",1,customer.get("id"))
-            world["customer_results"]=[dict(id=customer["id"],product=customer["product"],status="Batal · antrean terlalu lama"),*world["customer_results"][:19]]
+            abandon(world, customer, "antrean terlalu lama")
         else:retained.append(customer)
     world["queue"]=retained
     for product in world["products"]:row(world,product)

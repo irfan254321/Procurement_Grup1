@@ -152,7 +152,7 @@
 }
 .quick-hero {
   display: grid;
-  grid-template-columns: 1.25fr .75fr;
+  grid-template-columns: minmax(0,1.25fr) minmax(0,.75fr);
   gap: clamp(1.5rem, 5vw, 5rem);
   align-items: center;
   margin-block: clamp(1.3rem, 4vw, 4rem);
@@ -162,16 +162,17 @@
   box-shadow: .42rem .43rem 0 var(--profile-ink);
 }
 .quick-copy h1, .quick-operations h2, .quick-label strong { text-transform: uppercase; }
-.quick-copy h1 { margin-block: .55rem 1rem; font: 800 clamp(3.7rem, 10vw, 10.5rem)/.79 var(--profile-display); letter-spacing: -.026em; }
+.quick-copy { min-width: 0; }
+.quick-copy h1 { margin-block: .55rem 1rem; font: 800 clamp(3.7rem, 8vw, 8.5rem)/.79 var(--profile-display); letter-spacing: -.026em; overflow-wrap: anywhere; }
 .quick-copy > p:not(.profile-kicker) { max-width: 34ch; }
 .quick-copy .profile-button { margin-top: 1.25rem; background: var(--profile-ink); color: #fff4e8; border-radius: 0; }
-.quick-label { transform: rotate(5deg); padding: clamp(1rem, 2.75vw, 2.5rem); background: #fff5e7; border: 2px solid var(--profile-ink); box-shadow: .45rem .46rem 0 #452d14; }
-.quick-label strong { display: block; border-block: 2px solid var(--profile-ink); padding-block: .65rem; margin-block: .55rem; font: 800 clamp(2.1rem, 5vw, 5.2rem)/.83 var(--profile-display); }
+.quick-label { min-width: 0; width: 100%; max-width: 28rem; justify-self: center; transform: rotate(5deg); padding: clamp(1rem, 2.75vw, 2.5rem); background: #fff5e7; border: 2px solid var(--profile-ink); box-shadow: .45rem .46rem 0 #452d14; overflow-wrap: anywhere; }
+.quick-label strong { display: block; border-block: 2px solid var(--profile-ink); padding-block: .65rem; margin-block: .55rem; font: 800 clamp(1.6rem, 3.8vw, 4.2rem)/.95 var(--profile-display); overflow-wrap: normal; }
 .quick-label p:last-of-type { font-size: .86rem; }
 .quick-barcode { height: 2rem; margin-top: 1rem; background: repeating-linear-gradient(90deg, #261c11 0 2px, transparent 2px 5px, #261c11 5px 9px, transparent 9px 11px, #261c11 11px 12px, transparent 12px 14px, #261c11 14px 20px, transparent 20px 24px); }
 .quick-operations { padding-block: clamp(1.9rem, 6vw, 5.7rem); }
 .quick-operations-head { display: flex; justify-content: space-between; align-items: end; gap: 1rem; margin-bottom: 1rem; }
-.quick-operations h2 { font-size: clamp(2.4rem, 5.4vw, 5.8rem); font-weight: 800; }
+.quick-operations h2 { font-size: clamp(2.4rem, 5.4vw, 5.8rem); font-weight: 800; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .quick-operations-head p { margin-bottom: .2rem; color: var(--profile-muted); }
 .quick-stages {
   display: grid;

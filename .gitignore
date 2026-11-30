@@ -4,3 +4,21 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 catboost_info/
+
+# Local runtime credentials, sessions, and investigation artifacts.
+tmp/
+*.sqlite3
+*.sqlite3-*
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.bak
+.env
+.env.*
+!.env.example
+**/akun-lokal.md
+**/akun-lokal.md.tmp
+**/akun.local.md
+**/akun.local.md.tmp
+!electronics/akun-lokal.md

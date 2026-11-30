@@ -7,18 +7,9 @@ from carrier_profiles import CARRIER_PROFILES
 from paths import WEB
 from supplier_profiles import SUPPLIER_PROFILES
 from product_media import PRODUCT_MEDIA, photo
+from company_registry import COMPANY_NAMES
 
 
-COMPANY_NAMES = {
-    "biz": "PT. Biz Indonesia Market",
-    "cloudsoft": "CloudSoft Corp.",
-    "furniworks": "FurniWorks Ltd.",
-    "quickdeliver": "QuickDeliver Ltd.",
-    "techmart": "TechMart Inc.",
-    "jne": "JNE",
-    "jt-cargo": "J&T Cargo",
-    "pos-logistik": "Pos Logistik Indonesia",
-}
 COMPANY_PAGES = {f"/{slug}/": name for slug, name in COMPANY_NAMES.items()}
 COMPANY_PROFILES = {**SUPPLIER_PROFILES, **CARRIER_PROFILES}
 

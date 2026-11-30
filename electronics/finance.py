@@ -38,8 +38,12 @@ def initialize_finance(world):
         }
         profit_period(world)
     if "cash_flow" not in world:
-        world["cash_flow"] = {"start_day": world.get("day", 0), "start_tick": world["tick"], "periods": []}
+        world["cash_flow"] = {"start_day": world.get("day", 0), "start_tick": world["tick"], "periods": [],"tracking_version":2}
         record_cash_flow(world, world["cash"])
+    elif world['cash_flow'].get('tracking_version',1)<2:
+        flow=world['cash_flow'];flow['tracking_version']=2
+        if world['tick']>0:
+            flow['legacy_categories_before_tick']=world['tick']+1
 
 
 def profit_period(world):
@@ -167,7 +171,9 @@ def apply_tax_action(world, action, payload):
     tax = world["tax"]
     if action == "assessment":
         amount = payload.get("amount")
-        if kind not in ASSESSMENTS or type(amount) is not int or not 0 <= amount <= 1_000_000_000_000:
+        if kind not in ASSESSMENTS:
+            raise ValueError("PPN dicatat otomatis dari transaksi; gunakan Bayar pajak untuk menyetornya." if kind == "vat" else "Pilih jenis tagihan pajak yang tersedia.")
+        if type(amount) is not int or not 0 <= amount <= 1_000_000_000_000:
             raise ValueError("Isi nominal tagihan dalam rupiah bulat.")
         total = amount / SCALE
         if total < tax["paid"][kind]:

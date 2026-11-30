@@ -205,6 +205,24 @@ def _record_inspection(db, world, order, inspection):
         epcis(db, world, order, "accepting", "available", "SAP ERP · BIZ", measures={"paid_units": accepted})
 
 
+def allocation_snapshot(orders):
+    fields=('vendor','quantity','unit_cost','goods_cost','freight','vat','invoice','lead_days','route')
+    result=[]
+    for order in orders:
+        row={key:order.get(key) for key in fields}
+        if 'invoice_original' in order and 'received_quantity' in order and order.get('unit_cost') is not None:
+            goods=round(order['unit_cost']*order['quantity'],2)
+            row.update(goods_cost=goods,invoice=order['invoice_original'],
+                       vat=round(order['invoice_original']-goods-order.get('freight',0),4))
+        result.append(row)
+    return result
+
+
+def allocation_identity(rows):
+    return sorted(json.dumps([row.get('vendor'),row.get('quantity'),row.get('unit_cost'),
+                             (row.get('route') or {}).get('carrier'),(row.get('route') or {}).get('name')]) for row in rows)
+
+
 def _refresh_cycle_outputs(db, world, cycle, case):
     history = list(reversed(logs(db, BIZ, cycle, 400)))
     report = procurement_outputs(world, case, history)
@@ -213,24 +231,28 @@ def _refresh_cycle_outputs(db, world, cycle, case):
     previous = db.execute("SELECT payload FROM procurement_cycles WHERE cycle=?", (cycle,)).fetchone()
     prior = json.loads(previous[0]).get("plan_trace", {}) if previous else {}
     proposed = trace.get("funding_option") or orders
-    allocation = prior.get("allocation")
-    if not allocation and proposed and not any("received_quantity" in order for order in proposed):
-        allocation = [{key: order.get(key) for key in
-                       ("vendor", "quantity", "unit_cost", "goods_cost", "freight", "vat", "invoice", "lead_days", "route")}
-                      for order in proposed]
+    committed = case.get("batch_id") or any(order.get("id") or "received_quantity" in order for order in orders)
+    allocation = prior.get("allocation") if committed else None
+    if allocation and proposed and allocation_identity(allocation) != allocation_identity(proposed):
+        allocation = None
+    if allocation is None and proposed:
+        allocation = allocation_snapshot(proposed)
     report["plan_trace"] = {
         "need": trace.get("need"), "offers": case.get("offers", []),
-        "invited": [{"vendor": item["name"], "capacity": item["capacity"]}
+        "invited": [{"vendor": item["name"], "capacity": item["capacity"],
+                     "priority_prediction": item.get("priority_prediction")}
                     for item in case.get("candidates", [])],
         "carrier_quotes": next((row.get("orders", []) for row in reversed(history)
                                 if row["kind"] == "carrier_quote"), []),
         "allocation": allocation, "funding_option": bool(trace.get("funding_option")),
         "finance": trace.get("finance"), "decision": trace.get("decision"),
+        "delivery_orders": [dict(order) for order in orders if order.get("id")],
         "actual": [{key: order.get(key) for key in
                     ("id", "vendor", "quantity", "received_quantity", "damaged_quantity", "invoice_original",
                      "invoice", "expected_invoice", "paid_invoice", "status")}
                    for order in orders if "received_quantity" in order],
     }
+    report["run_id"] = world.get("run_id")
     db.execute("INSERT OR REPLACE INTO procurement_cycles VALUES (?,?,?)",
                (cycle, world["tick"], json.dumps(report)))
     db.execute("DELETE FROM delivery_schedules WHERE cycle=?", (cycle,))
@@ -273,6 +295,8 @@ def company_procurement_plans(db, world):
     drafts = world.get("procurement_drafts", {})
     for plan in plans:
         if draft := drafts.get(plan["rfq"]):
+            if draft['case'].get('orders'):
+                plan['allocation'] = allocation_snapshot(draft['case']['orders'])
             plan["human_approval"] = {key: value for key, value in draft.items() if key not in {"case", "vendor_prices"}}
             plan["human_approval"]["deadline_day"] = draft["case"]["deadline_day"]
             plan["human_approval"]["current_day"] = world["day"]

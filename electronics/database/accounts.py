@@ -1,10 +1,11 @@
 """Company-owned user accounts and separate director/simulator identities.
 
 All database mutations belong to the caller's transaction. Initial passwords are
-returned once to the installer; only salted password hashes are kept in SQLite.
+returned to the installer; only salted password hashes are kept in SQLite.
 """
 from hmac import compare_digest
 import json
+import os
 from pathlib import Path
 import secrets
 import re
@@ -16,7 +17,22 @@ SESSION_SECONDS = 3600
 PASSWORD_MIN = 8
 
 
-def ensure_schema(db, companies):
+def password_mode(mode=None):
+    selected = (mode if mode is not None else os.environ.get("BIZ_INITIAL_PASSWORD_MODE", "demo")).strip().lower()
+    if selected not in {"demo", "random"}:
+        raise ValueError("BIZ_INITIAL_PASSWORD_MODE harus demo atau random.")
+    return selected
+
+
+def initial_password(company_slug, *, mode=None):
+    if password_mode(mode) == "random":
+        return secrets.token_urlsafe(18)
+    prefix = {"jt-cargo": "jnt", "pos-logistik": "poslogistik"}.get(company_slug, company_slug)
+    return (prefix or "simulator") + "12345"
+
+
+def ensure_schema(db, companies, *, mode=None):
+    selected_mode = password_mode(mode)
     db.execute("""CREATE TABLE IF NOT EXISTS companies (
         slug TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active')""")
     schema = db.execute("SELECT sql FROM sqlite_master WHERE name='users'").fetchone()
@@ -64,7 +80,7 @@ def ensure_schema(db, companies):
     for username, role, slug, name in identities:
         if db.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
             continue
-        password, salt = secrets.token_urlsafe(18), secrets.token_bytes(24)
+        password, salt = initial_password(slug, mode=selected_mode), secrets.token_bytes(24)
         digest = password_digest(password, salt)
         legacy = None
         if role == "company_admin" and slug != "biz" and slug and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='company_passwords'").fetchone():
@@ -75,7 +91,8 @@ def ensure_schema(db, companies):
         db.execute("INSERT INTO users(username,company_slug,role,salt,digest) VALUES (?,?,?,?,?)",
                    (username, slug, role, salt, digest))
         created.append(dict(username=username, password=password, role=role,
-                            company_slug=slug, company_name=name, migrated=bool(legacy)))
+                            company_slug=slug, company_name=name, migrated=bool(legacy),
+                            password_mode=selected_mode))
         _audit(db, username, "account_created", {"role": role, "company_slug": slug})
     for floor,username in ACCOUNTS.items():
         db.execute('UPDATE users SET floor_slug=? WHERE username=? AND company_slug=?',(floor,username,'biz'))
@@ -172,6 +189,23 @@ def change_password(db, authorization, current_password, new_password):
     return 200, {"user": principal(db, authorization), "must_change_password": False}
 
 
+def reset_password(db, username, *, mode=None):
+    """Local administrator recovery; preserve identity, business data, and roles."""
+    row = db.execute("""SELECT u.id,u.username,u.company_slug,u.role,c.name
+        FROM users u LEFT JOIN companies c ON c.slug=u.company_slug
+        WHERE u.username=? AND u.active=1""", (username,)).fetchone()
+    if not row:
+        raise ValueError("Akun aktif tidak ditemukan. Gunakan perintah list untuk melihat ID akun.")
+    selected_mode = password_mode(mode)
+    password, salt = initial_password(row[2], mode=selected_mode), secrets.token_bytes(24)
+    db.execute("""UPDATE users SET salt=?,digest=?,must_change_password=1,failures=0,retry_after=0
+        WHERE id=?""", (salt, password_digest(password, salt), row[0]))
+    db.execute("DELETE FROM user_sessions WHERE user_id=?", (row[0],))
+    _audit(db, row[1], "password_reset_local", {"password_mode": selected_mode})
+    return dict(username=row[1], password=password, company_slug=row[2], role=row[3],
+                company_name=row[4] or "Admin simulator", password_mode=selected_mode)
+
+
 def export_credentials(path, credentials):
     """Export only newly generated credentials after their transaction commits."""
     if not credentials:
@@ -185,7 +219,15 @@ def export_credentials(path, credentials):
                "|---|---|---|---|\n")
     existing = target.read_text(encoding="utf-8") if target.exists() else heading
     existing = "\n".join(line for line in existing.splitlines() if not line.rstrip().endswith('| government |') and '`admin.biz`' not in line) + "\n"
+    # Replace reset accounts rather than leaving contradictory password rows.
+    usernames = {c['username'] for c in credentials}
+    existing = "\n".join(line for line in existing.splitlines()
+                         if not any(f"`{username}`" in line for username in usernames)) + "\n"
     rows = "".join(f"| {c['company_name']} | `{c['username']}` | `{c['password']}` | {c['role']} |\n" for c in credentials)
     temporary = target.with_name(target.name + ".tmp")
-    temporary.write_text(existing + rows, encoding="utf-8")
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as document:
+        document.write(existing + rows)
+    if os.name != "nt":
+        temporary.chmod(0o600)
     temporary.replace(target)

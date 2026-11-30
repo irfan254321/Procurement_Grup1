@@ -16,7 +16,9 @@ def change_availability(world, name, enabled):
         world["phase"] = "procurement"
     if enabled:
         for product in world["products"]:
-            product.pop("retry_after", None)
+            if product.get("retry_reason") == "supplier_unavailable":
+                product.pop("retry_after", None)
+                product.pop("retry_reason", None)
 
 
 def held_partner(world, phase, case):

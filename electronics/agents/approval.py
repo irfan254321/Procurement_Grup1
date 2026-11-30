@@ -140,7 +140,8 @@ def decision(world, payload, actor):
             "planning_day": world["day"], "revises": draft["rfq"],
         }
     if action == "reject":
-        next(p for p in world["products"] if p["name"] == draft["product"])["retry_after"] = world["tick"] + 18
+        product = next(p for p in world["products"] if p["name"] == draft["product"])
+        product.update(retry_after=world["tick"] + 18,retry_reason="human_rejection")
         world["restock_requests"].pop(draft["product"], None)
     world["procurement_review"] = {"start_tick": world["tick"], "tick": world["tick"],
                                    "state": "queued" if draft["state"] == "approved" else draft["state"]}

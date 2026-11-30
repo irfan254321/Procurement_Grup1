@@ -26,14 +26,24 @@ def bundle():
     except (OSError,ValueError,EOFError):return None
 
 def probability(kind, features, fallback=.1):
+    return probabilities(kind,[features],fallback)[0]
+
+def probabilities(kind, features, fallback=None):
+    """Batch candidate offers in one estimator call, especially nearest-neighbor search."""
     data=bundle()
-    if data and kind=="priority":return float(data[kind].predict([features])[0])
-    return float(data[kind].predict_proba([features])[0][1]) if data else fallback
+    if not data:return [fallback]*len(features)
+    if kind=="priority":return data[kind].predict(features).astype(float).tolist()
+    return data[kind].predict_proba(features)[:,1].astype(float).tolist()
+
+def completed_demand_rows(product, day):
+    """Thirty completed days, including observed zero demand; never today's partial data."""
+    return {date: row for date, row in product.get("demand_dataset", {}).items()
+            if day-30 <= int(date) < day and row.get("closed") is not False}
 
 def demand_prediction(product, day):
-    rows=product.get("demand_dataset",{})
+    rows=completed_demand_rows(product, day)
+    if not all(str(d) in rows for d in range(day-7,day)) or not bundle():return None
     history=[rows.get(str(d),{}).get("requested",0) for d in range(day-7,day)]
-    if len([d for d in rows if int(d)<day])<7 or not bundle():return None
     history=([0]*7+history)[-7:]
     x=[history[-1],sum(history[-3:])/3,sum(history)/7,day%7]
     return max(0,float(bundle()["demand"].predict([x])[0]))

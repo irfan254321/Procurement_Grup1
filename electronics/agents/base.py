@@ -50,6 +50,8 @@ def meeting(w, speaker, action, amount):
         "vendorPosition": c["vendor_index"]+1, "vendorTotal": len(c["candidates"]),
         "event": {"speaker": speaker, "action": action, "amount": amount, "reason": event["detail"]},
     }
+    if event.get("response_prediction"):
+        event["meeting"]["event"]["response_prediction"] = event["response_prediction"]
 
 
 def record_receipt(ctx, w, role, title, detail, state):

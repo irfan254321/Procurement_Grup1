@@ -21,7 +21,6 @@ function updatePortalSummary(data,user){
     ['Kas',rupiah(data.finance.cash)],['Dana pengadaan',rupiah(data.finance.fund)],['Dana dicadangkan',rupiah(data.finance.reserved)],['Faktur',data.invoices.length]
   ]:[['Jadwal negosiasi',data.schedule?.length??0],['Putaran tercatat',data.rounds?.length??0]];
   $('portal-metrics').innerHTML=rows.map(([label,value],i)=>'<article><span>'+esc(label)+'</span><strong>'+esc(value)+'</strong><small>0'+(i+1)+' / '+esc(data.floor==='director'?'EVALUASI':'OPERASIONAL')+'</small></article>').join('');
-  if(data.floor==='director')$('portal-menu').innerHTML='<p class="portal-nav-note">Persetujuan pengadaan<br>Detail usulan<br>Evaluasi & keputusan</p>';
 }
 (()=>{
   const parts=location.pathname.split('/').filter(Boolean);
@@ -33,7 +32,6 @@ function updatePortalSummary(data,user){
   document.body.classList.add('portal-'+company);
   $('portal-company').textContent=name;$('portal-monogram').textContent=monogram;$('portal-footer-name').textContent=name;
   $('portal-brand').href='/'+company+'/';$('portal-site-link').href='/'+company+'/';
-  if(location.hostname.endsWith('bizdistrik.com'))$('portal-district-link').href='http://www.toweragent.com/';
   const descriptions={seller:'Katalog, pelanggan, antrean, dan hasil penjualan BIZ Store.',stock:'Persediaan, penerimaan barang, pemeriksaan, dan karantina.',finance:'Kas, anggaran, kelayakan pengadaan, faktur, dan laporan keuangan.',procurement:'Kebutuhan, harga katalog, rencana otomatis, pemasok, dan pengiriman.',deal:'Jadwal penawaran, putaran negosiasi, dan kesepakatan.',director:'Tinjau usulan, putuskan pengadaan, dan evaluasi hasil pemenuhan.'};
   $('portal-title').textContent=floor.startsWith('company:')?name:floorAccounts[floor][0]+' BIZ';
   $('portal-description').textContent=descriptions[floor]??(company==='jne'||company==='jt-cargo'||company==='pos-logistik'?'Jadwal kiriman, aktivitas armada, dan status operasional ekspedisi.':'Katalog produk, harga penawaran, persediaan, dan jadwal pemenuhan.');

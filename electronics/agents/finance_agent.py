@@ -1,7 +1,7 @@
 """Business phases owned by the finance agent."""
 
 from domain import MIN_MARKUP
-from finance import vat, free_cash
+from finance import vat, free_cash, record_cash_flow
 from supply_chain import active_order, activate_order, summarize_purchase
 from .base import hold_restock, record_receipt, restock_funds, rupiah
 from .procurement_agent import mark_review, plan_amounts
@@ -104,6 +104,7 @@ def finance(ctx, w, c, p, q, rng, mode, opening):
         hold_restock(w, p["name"], quantity, invoice, c.get("deadline_days", 12))
     else:
         p["retry_after"] = w["tick"]+18
+        p["retry_reason"] = "margin"
     w["phase"] = "packing" if approved else "buyer"
 
 
@@ -127,7 +128,9 @@ def invoice_check(ctx, w, c, p, q, rng, mode, opening):
     w["fund"] = round(w["fund"] + c["invoice_original"] - invoice, 4)
     cost = c["accepted_cost"]
     w["tax"]["input_vat"] = round(w["tax"]["input_vat"] + invoice - cost, 4)
+    previous_cash = w["cash"]
     w["cash"] = round(w["cash"] - invoice, 4)
+    record_cash_flow(w,previous_cash,"supplier_payments")
     w["reserved"] = round(w["reserved"] - c["invoice_original"], 4)
     order = active_order(w)
     if order:

@@ -9,6 +9,16 @@ from .approval import open_product
 
 
 def stock(ctx, w, c, p, q, rng, mode, opening):
+    if c.get("substituted_from"):
+        # Check both the depleted requested SKU and the SKU actually sold.
+        p = next(item for item in w["products"] if item["name"] == c["product"])
+        original = next((item for item in w["products"] if item["name"] == c["substituted_from"]), None)
+        if original and original is not p:
+            _check_stock(ctx,w,{**c,"stock_shortage":False},original,0,rng,mode,opening)
+    _check_stock(ctx,w,c,p,q,rng,mode,opening)
+
+
+def _check_stock(ctx, w, c, p, q, rng, mode, opening):
     lead = min((s["lead_days"] for name,s in w.get("suppliers", {}).items()
                 if s.get("lead_days") and online(w,name)), default=1)
     forecast = forecast_demand(p, w["day"], lead)

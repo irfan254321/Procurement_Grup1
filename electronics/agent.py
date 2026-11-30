@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import socket
 import sys
@@ -20,14 +21,14 @@ from database.agent_memory import AgentMemory
 from finance import (VAT_RATE, apply_tax_action, company_finance, initialize_finance,
                      record_operating_expense, track_finance)
 from domain import AGENTS, MIN_MARKUP, RETIRED_SUPPLIER, load_models, make_catalog, read_purchases
-from paths import WEB, WORLD_DATABASE, DATA
+from paths import WEB, WORLD_DATABASE, DATA, account_document
 from store_catalog import CATALOG_VERSION, make_store_catalog, migrate_store_catalog, opening_products
 from supplier_data import load_supplier_models
 from supply_chain import (SUPPLY_VERSION, SUPPLIER_REPLENISH_TICKS, active_order, init_supply,
                           carrier_catalog, ensure_supplier_stock, supplier_freight_catalog)
 from web_views import ASSETS, COMPANY_NAMES, COMPANY_PAGES, company_site, public_memory, public_world
 
-from local_domains import COMPANY_DOMAINS, LOCAL_HOSTS, TOWER_DOMAIN, configured, hostname
+from local_domains import COMPANY_DOMAINS, LOCAL_HOSTS, TOWER_DOMAIN, configured, hostname, enabled as local_domains_enabled
 
 ARCHIVED_SUPPLIER = "Pemasok arsip"
 REFERENCE_CATALOG = make_catalog(read_purchases())
@@ -73,6 +74,8 @@ INITIAL_CREDENTIALS = []
 
 
 def initialize():
+    INITIAL_CREDENTIALS.clear()
+    DB.parent.mkdir(parents=True,exist_ok=True)
     sessions.backup_before_migration(DB, suffix="before-floor-accounts")
     with connect() as db, db:
         db.execute("BEGIN IMMEDIATE")
@@ -94,6 +97,7 @@ def initialize():
         refresh_expired(world)
         operations.persist_approval_audits(db, world)
         storage.save_world(db, world)
+    accounts.export_credentials(account_document(DB), INITIAL_CREDENTIALS)
 
 
 def new_world(mode="auto", *, rng=None, calendar_enabled=True):
@@ -262,13 +266,16 @@ class Handler(BaseHTTPRequestHandler):
             return
         path = urlsplit(self.path).path
         host = hostname(getattr(self, "headers", {}).get("Host", ""))
-        named_domain = host in LOCAL_HOSTS
-        company_domain = LOCAL_HOSTS.get(host)
+        named_domain = local_domains_enabled() and host in LOCAL_HOSTS
+        company_domain = LOCAL_HOSTS.get(host) if local_domains_enabled() else None
         if company_domain and path in ("/", "/dashboard", "/dashboard/"):
             path = "/" + company_domain + path
         segments = path.strip("/").split("/")
         slug, *page = segments
         local_domains_ready = configured()
+        if local_domains_ready and company_domain and path in {'/district','/district/'}:
+            self.redirect_site('http://' + TOWER_DOMAIN + '/')
+            return
         is_company_page = slug in COMPANY_NAMES and (page in ([], ["dashboard"]) or (slug == "biz" and page == ["profil"]))
         if local_domains_ready and host in {"127.0.0.1", "localhost"} and (path == "/" or is_company_page):
             domain = COMPANY_DOMAINS[slug] if is_company_page else TOWER_DOMAIN
@@ -541,7 +548,8 @@ if __name__ == "__main__":
     from argparse import ArgumentParser
 
     parser = ArgumentParser(description="Jalankan dunia BIZ District di komputer lokal.")
-    parser.add_argument("--port", type=int, default=8081, help="Port lokal utama (default: 8081).")
+    parser.add_argument("--host", default=os.environ.get("BIZ_BIND_HOST","127.0.0.1"), help="Alamat bind server; gunakan loopback di belakang reverse proxy.")
+    parser.add_argument("--port", type=int, default=os.environ.get("PORT","8081"), help="Port server (default: PORT atau 8081).")
     options = parser.parse_args()
     if not 1 <= options.port <= 65535:
         parser.error("Port harus antara 1 dan 65535.")
@@ -554,9 +562,8 @@ if __name__ == "__main__":
         with ExitStack() as stack:
             servers = []
             for active_port in ports:
-                servers.append(stack.enter_context(ExclusiveHTTPServer(("127.0.0.1", active_port), Handler)))
+                servers.append(stack.enter_context(ExclusiveHTTPServer((options.host, active_port), Handler)))
             initialize()
-            accounts.export_credentials(WORLD_DATABASE.parent / "akun-lokal.md", INITIAL_CREDENTIALS)
             clock = simulation_clock.SimulationClock(connect, advance_world)
             clock.start()
             stack.callback(clock.stop)
@@ -564,7 +571,9 @@ if __name__ == "__main__":
                 Thread(target=server.serve_forever, daemon=True).start()
                 stack.callback(server.shutdown)
             print(f"BIZ District tersedia di http://127.0.0.1:{options.port}", flush=True)
-            print("Akun awal: " + str(WORLD_DATABASE.parent / "akun-lokal.md"), flush=True)
+            print("Akun awal: " + str(account_document(DB)), flush=True)
+            if INITIAL_CREDENTIALS:
+                print("Mode password awal: " + accounts.password_mode() + "; wajib diganti saat login pertama.", flush=True)
             if named_domains:
                 print("Distrik: http://" + TOWER_DOMAIN + "/", flush=True)
                 print("Perusahaan BIZ: http://" + COMPANY_DOMAINS["biz"] + "/", flush=True)

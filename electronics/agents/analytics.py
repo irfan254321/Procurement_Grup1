@@ -4,8 +4,13 @@ from finance import VAT_RATE
 from .availability import held_partner
 
 
-def observe_demand(product, day, units, sold=None):
-    if units <= 0:
+def observe_demand(product, day, units, sold=None, *, substituted_in=0, substituted_out=0):
+    """Keep intended-SKU demand separate from fulfilled-SKU sales.
+
+    Per SKU: requested + substituted_in = sold + unfilled + substituted_out.
+    A successful substitution therefore creates one request and one sale in total.
+    """
+    if units <= 0 and not sold and not substituted_in and not substituted_out:
         return
     days = product.setdefault("demand_observations", {})
     key = str(day)
@@ -15,7 +20,10 @@ def observe_demand(product, day, units, sold=None):
         row = dataset.setdefault(key, {"requested": 0, "sold": 0, "unfilled": 0})
         row["requested"] += units
         row["sold"] += sold
-        row["unfilled"] += units - sold
+        row["unfilled"] += max(0, units + substituted_in - sold - substituted_out)
+        for field, value in (("substituted_in", substituted_in), ("substituted_out", substituted_out)):
+            if value:
+                row[field] = row.get(field, 0) + value
     for key in list(days):
         if int(key) < day - 29:
             del days[key]
@@ -34,13 +42,13 @@ def forecast_demand(product, day, lead_days=1):
             variance = .7 * (variance + .3 * delta**2)
     lead_days = max(1, min(12, lead_days))
     safety = ceil(1.65 * sqrt(variance * lead_days))
-    from predictive import demand_prediction
+    from predictive import demand_prediction, completed_demand_rows
     predicted=demand_prediction(product,day)
     use_model=predicted is not None
     demand=predicted if use_model else average
     return {"method":"Gradient Boosting Regressor" if use_model else "EWMA · riwayat belum cukup","source":"simulation", "product": product["name"], "daily_ewma": round(average, 3), "forecast_3_days": round(demand*3, 3),
             "safety_stock": safety, "dynamic_rop": max(3, ceil(demand*lead_days)+safety),
-            "lead_days": lead_days, "observation_days": len(rows)}
+            "lead_days": lead_days, "observation_days": len(completed_demand_rows(product,day)) if "demand_dataset" in product else len(rows)}
 
 
 def observe_delivery(supplier, ordered, damaged, actual_day, eta):

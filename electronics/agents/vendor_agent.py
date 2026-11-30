@@ -17,6 +17,7 @@ def vendor_open(ctx, w, c, p, q, rng, mode, opening):
              floor=round(v["price"] * OFFER_FLOOR_MULTIPLIER, 2), cap=v["capacity"], round=0,
              quote_quantity=min(c["restock"], v["capacity"]))
     c.pop("agreed", None)
+    c.pop("response_prediction", None)
     ctx.record(w, "vendor", "Harga pembuka",
            f"{c['vendor']} menawarkan {rupiah(c['ask'])} per unit; tersedia hingga {c['quote_quantity']} unit dari kebutuhan {c['restock']}.",
            vector=[c["ask"], c["floor"], c["quote_quantity"], c["cap"]])

@@ -26,6 +26,42 @@ Jika pilihan **Otomatis · awal acak** ditolak setelah pembaruan, hentikan serve
 
 SQLite sudah tersedia melalui Python. Saat pertama kali berjalan, server membuat `electronics/data/electronics.sqlite3` untuk menyimpan stok, kas, antrean, transaksi, pajak, dan giliran terakhir. Server memakai database yang sama saat dibuka kembali. Git mengecualikan lingkungan Python, database, hasil model `models.joblib`, dan log server.
 
+## Deployment backend Python dari GitHub
+
+Push GitHub memperbarui kode; akun, password, dan sesi berasal dari SQLite di server.
+Database baru memakai ID dan password awal demo yang sama dengan
+[akun-lokal.md](akun-lokal.md), sehingga hasil clone dapat langsung dicoba orang lain.
+Enam akun BIZ memakai `biz12345`; perusahaan lain memakai pola masing-masing pada tabel.
+Atur `BIZ_INITIAL_PASSWORD_MODE=random` sebelum inisialisasi untuk memilih password
+acak per akun pada server. Pilihan mode hanya memengaruhi akun yang belum ada.
+Pengguna harus mengganti password awal sebelum membuka data privat.
+Password yang sudah diganti tidak ditimpa saat restart atau pembaruan dari GitHub.
+
+Simpan SQLite pada disk/volume persisten dan atur `BIZ_DATABASE_PATH` ke path absolutnya.
+Ini menjaga akun dan transaksi saat aplikasi direstart atau kode diperbarui. Contoh Linux,
+setelah dependensi, dataset, dan model disiapkan:
+
+```sh
+export BIZ_DATABASE_PATH=/var/lib/biz-district/electronics.sqlite3
+export BIZ_LOCAL_DOMAINS=0
+export BIZ_INITIAL_PASSWORD_MODE=random
+./electronics/.venv/bin/python electronics/agent.py --host 127.0.0.1 --port 8081
+```
+
+Gunakan HTTPS pada reverse proxy yang meneruskan permintaan ke backend tersebut.
+Untuk platform/container yang memerlukan bind semua antarmuka, atur `BIZ_BIND_HOST=0.0.0.0`;
+server juga membaca variabel `PORT`. `BIZ_LOCAL_DOMAINS=0` memakai satu origin HTTPS
+dengan path perusahaan seperti `/biz/` dan `/jne/`, tanpa pengalihan ke domain lokal.
+Jangan menjalankan dua instance independen dengan
+salinan database berbeda untuk satu aplikasi. Domain pada bagian berikut merupakan alias
+komputer lokal, bukan konfigurasi DNS publik; uji URL dan navigasi domain produksi sebelum rilis.
+
+`electronics/akun-lokal.md` merupakan daftar demo publik yang disertakan di GitHub.
+Jangan unggah dokumen akun pada folder database, SQLite, backup, `.env`, atau hasil debug. File lokal itu
+dikecualikan oleh `.gitignore`; file yang sudah pernah dilacak Git perlu diperiksa secara
+terpisah sebelum push. Pada Linux, dokumen password yang baru diekspor hanya dapat dibaca
+dan ditulis oleh pemilik file.
+
 ## Domain lokal
 
 Pengaturan ini memberi nama alamat di komputer sendiri. Buka PowerShell sebagai Administrator dari root proyek dan jalankan satu kali.
@@ -232,7 +268,28 @@ Klik booth Laptop, Monitor, atau Printer untuk melihat merek, model, foto, harga
 
 Foto katalog sembilan SKU berasal dari Lenovo PSREF dan halaman resmi Epson Indonesia. Berkas WebP disimpan di `web/assets/products/`; pemetaan foto dan rujukan ada di `product_media.py`. Foto digunakan sebagai representasi keluarga model; konfigurasi CPU/RAM/SSD tidak disimpulkan dari foto.
 
-Password sementara sesuai perusahaan tercantum pada dokumen privat `data/akun-lokal.md` dan sudah diterapkan pada akun aktif. Seluruh akun BIZ memakai `biz12345`; akun simulator tetap memakai password sebelumnya.
+Daftar ID dan password demo untuk instalasi baru ada di [akun-lokal.md](akun-lokal.md).
+Dokumen privat pada folder database mencatat password awal terakhir yang dibuat/reset,
+bukan password pengguna setelah diganti. Akun yang sudah ada mempertahankan passwordnya.
+
+### Pengelolaan dan pemulihan akun
+
+Jalankan dari folder utama repositori:
+
+```powershell
+.\electronics\.venv\Scripts\python.exe electronics/manage_accounts.py list
+.\electronics\.venv\Scripts\python.exe electronics/manage_accounts.py reset --username direktur.biz --mode demo
+```
+
+`list` menampilkan ID/hak akses tanpa password. `reset --all --mode demo` mengembalikan
+seluruh akun aktif ke pola demo; `--mode random` menghasilkan password awal acak.
+Reset mencadangkan SQLite, mencabut sesi target, mencatat audit, mewajibkan penggantian
+password, dan mengganti baris akun pada dokumen privat agar tidak ada password ganda.
+Transaksi, ID akun, dan hak akses tetap dipertahankan. Gunakan `--database PATH` sebelum
+subperintah bila menargetkan SQLite lain; default mengikuti `BIZ_DATABASE_PATH`.
+`init --mode demo` membuat akun yang belum ada tanpa menimpa password lama dan dapat
+dijalankan sebelum model training tersedia. Mode lingkungan dibaca dari environment
+proses; aplikasi tidak memuat file `.env` secara otomatis.
 
 
 Label staf pada interior memakai nama peran, seperti **Agent Kasir**, **Agent Penjual**, dan **Agent Dispatch**. Klik label membuka dialog tugas divisi/perusahaan tersebut. Direktur tetap pengguna manusia. Daftar tugas bersumber dari `roomDuties` pada `web/room-jobs.js`; popup tidak menambah agen AI atau hak akses operasional.

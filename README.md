@@ -48,4 +48,6 @@ Panduan penggunaan, dataset, pelatihan ulang, dan kredit aset tersedia di [pandu
 
 ## Ruang kerja per lantai dan perusahaan
 
-BIZ memakai enam akun lantai terpisah; tiap pemasok/ekspedisi memakai satu akun perusahaan. Data privat hanya dibuka oleh akun pemilik, termasuk melalui API. Password awal tersedia lokal di `electronics/data/akun-lokal.md`; password Direktur serta perusahaan yang sudah ada dipertahankan. Lihat [panduan akun dan penggunaan](electronics/README.md#akun-lantai-biz-dan-perusahaan).
+BIZ memakai enam akun lantai terpisah; tiap pemasok/ekspedisi memakai satu akun perusahaan. Data privat hanya dibuka oleh akun pemilik, termasuk melalui API. ID dan password demo instalasi baru tersedia di **[akun-lokal.md](electronics/akun-lokal.md)** dan disertakan di GitHub. Semua pengguna wajib mengganti password awal. Password akun yang sudah ada tetap dipertahankan saat restart atau pembaruan kode.
+
+Gunakan `electronics/manage_accounts.py list` untuk daftar ID akun dan `reset --username ID --mode demo` dari terminal server jika lupa password. Perintah reset membuat cadangan, mencabut sesi akun, dan memperbarui dokumen privat di folder database. Untuk server dengan password awal acak, atur `BIZ_INITIAL_PASSWORD_MODE=random`. Lihat [panduan akun dan penggunaan](electronics/README.md#akun-lantai-biz-dan-perusahaan) serta [deployment backend](electronics/README.md#deployment-backend-python-dari-github).

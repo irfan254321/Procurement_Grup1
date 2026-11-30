@@ -18,7 +18,7 @@ function floorSectionMenu(panel){
   choose(Math.min(Number(panel.dataset.section??0),sections.length-1));
 }
 function renderFloorData(panel,data){
-  const daily=floorTable('Permintaan harian · BIZ Store',['Hari','Produk','Diminta','Terjual','Gagal stok','Status'],(data.daily_demand??[]).map(r=>[r.day,r.label,r.requested,r.sold,r.unfilled,r.closed?'Selesai':'Sementara']));
+  const daily=floorTable('Permintaan harian · BIZ Store',['Hari','Produk','Diminta awal','Terjual','Gagal stok','Pengganti masuk / keluar','Status'],(data.daily_demand??[]).map(r=>[r.day,r.label,r.requested,r.sold,r.unfilled,(r.substituted_in??0)+' / '+(r.substituted_out??0),r.closed?'Selesai':'Sementara']));
   const money=v=>v==null?'—':rupiah(v);
   const idr=v=>v==null?'—':new Intl.NumberFormat('id-ID',{style:'currency',currency:'IDR',maximumFractionDigits:0}).format(v);
   if(data.floor==='company'){
@@ -88,6 +88,7 @@ function renderFloorData(panel,data){
   if(data.floor==='deal')panel.innerHTML=floorTable('Jadwal negosiasi',['RFQ','Mitra','Status'],data.schedule.map(s=>[s.cycle,s.partner,s.status]))+
     floorTable('Putaran penawaran',['RFQ','Vendor','Putaran','Aksi','Harga','Alasan'],data.rounds.map(r=>[r.cycle,r.vendor,r.round,r.action,money(r.amount),r.reason]));
   if(data.floor==='finance'){
+    const previousEntry=panel.querySelector('#workspace-finance-action');
     const f=data.finance, b=f.balance_sheet, period=f.profit_report.periods.at(-1)??{};
     panel.innerHTML=floorTable('Kas & anggaran',['Pos','Nilai'],[['Kas',money(f.cash)],['Dana pengadaan',money(f.fund)],['Dicadangkan',money(f.reserved)],['Laba kotor',money(period.gross_profit)],['Laba bersih',money(period.net_profit)]])+
       floorTable('Neraca',['Pos','Nilai'],[['Aset',money(b.total_assets)],['Liabilitas',money(b.total_liabilities)],['Ekuitas',money(b.equity)]])+
@@ -95,12 +96,17 @@ function renderFloorData(panel,data){
       floorTable('Pemeriksaan kelayakan',['RFQ','Produk','Tagihan','Kas / anggaran / margin'],(f.checks??[]).map(c=>[c.rfq,c.product,money(c.finance?.invoice),Object.entries(c.finance?.checks??{}).map(([k,v])=>k+': '+(v?'memenuhi':'kurang')).join(' · ')]))+
       floorTable('Laba rugi per periode',['Bulan','Pendapatan','HPP','Beban usaha','Laba bersih'],f.profit_report.periods.map(p=>[p.month,money(p.sales),money(p.cogs),money(p.operating_expenses),money(p.net_profit)]))+
       floorTable('Arus kas',['Bulan','Kas awal','Penerimaan pelanggan','Pembayaran pemasok','Beban usaha','Kas akhir'],(f.cash_flow?.periods??[]).map(p=>[p.month,money(p.opening_cash),money(p.customer_receipts),money(p.supplier_payments),money(p.operating_payments),money(p.closing_cash)]))+
+      (f.cash_flow?.legacy_categories_before_tick!=null?'<p class="workspace-empty" role="note">Kategori arus kas sebelum giliran '+esc(f.cash_flow.legacy_categories_before_tick)+' memakai pencatatan lama dan perlu rekonsiliasi. Saldo historis dipertahankan.</p>':'')+
       '<section class="workspace-section"><h3>Pencatatan beban & pajak</h3><form id="workspace-finance-action" class="finance-entry"><label>Tindakan<select name="action"><option value="expense">Bayar beban usaha</option><option value="assessment">Catat tagihan pajak</option><option value="pay">Bayar pajak</option></select></label><label>Jenis<select name="kind"></select></label><label>Nominal rupiah<input name="amount" type="number" min="1" step="1" required></label><button type="submit" class="primary">Simpan pencatatan</button><p role="status"></p></form></section>';
     const form=panel.querySelector('#workspace-finance-action');
-    if(form){
+    if(previousEntry?.dataset.runId===String(data.run_id??'')){
+      form.replaceWith(previousEntry);
+    }else if(form){
+      form.dataset.runId=String(data.run_id??'');
       const updateKinds=()=>{
         const expense=form.elements.action.value==='expense';
-        const kinds=expense?{payroll:'Gaji',rent:'Sewa gudang',operations:'Operasional'}:{vat:'PPN',pbb:'PBB-P2',pph_badan:'PPh badan',pph21:'PPh 21',pph23:'PPh 23',meterai:'Bea meterai'};
+        const taxes={pbb:'PBB-P2',pph_badan:'PPh badan',pph21:'PPh 21',pph23:'PPh 23',meterai:'Bea meterai'};
+        const kinds=expense?{payroll:'Gaji',rent:'Sewa gudang',operations:'Operasional'}:form.elements.action.value==='pay'?{vat:'PPN',...taxes}:taxes;
         form.elements.kind.innerHTML=Object.entries(kinds).map(([key,label])=>'<option value="'+key+'">'+label+'</option>').join('');
         form.elements.amount.disabled=form.elements.action.value==='pay';form.elements.amount.required=!form.elements.amount.disabled;
       };
@@ -144,7 +150,7 @@ const openFloorWorkspace=(()=>{
       if(result.status===401||result.status===403){sessionStorage.removeItem(key());session=null;passwordMode(false);prompt('Sesi tidak sesuai atau berakhir. Masuk dengan akun '+floorAccounts[floor][1]+'.');return;}
       if(result.status!==200)throw new Error(result.data.error??'Data belum tersedia.');
       const next=JSON.stringify(result.data);
-      const editing=panel.dataset.deciding==='true'||panel.contains(document.activeElement)&&['TEXTAREA','INPUT'].includes(document.activeElement?.tagName);
+      const editing=panel.dataset.deciding==='true'||panel.contains(document.activeElement)&&['TEXTAREA','INPUT','SELECT'].includes(document.activeElement?.tagName);
       if(inline)updatePortalSummary(result.data,session.user);
       if(signature!==next&&!editing){renderFloorData(panel,result.data);signature=next;}
       form.hidden=true;panel.hidden=false;lock.hidden=false;message.textContent='';
@@ -169,10 +175,17 @@ const openFloorWorkspace=(()=>{
     }catch(error){message.textContent=error.message;}
     finally{form.elements.password.value='';form.elements.new_password.value='';submit.disabled=false;}
   };
-  lock.onclick=()=>{
-    generation++;const previous=session;sessionStorage.removeItem(key());session=null;passwordMode(false);prompt('Papan terkunci.');
+  lock.onclick=async()=>{
+    const version=++generation,previous=session;sessionStorage.removeItem(key());session=null;passwordMode(false);prompt(previous?'Mengakhiri sesi…':'Papan terkunci.');
     if(floor==='director')updateDirectorNotice(0);
-    if(previous)fetch('/api/auth/logout',{method:'POST',headers:{Authorization:'Bearer '+previous.token,'Content-Type':'application/json'},body:'{}'}).catch(()=>{});
+    if(!previous)return;
+    try{
+      const response=await fetch('/api/auth/logout',{method:'POST',keepalive:true,headers:{Authorization:'Bearer '+previous.token,'Content-Type':'application/json'},body:'{}'});
+      if(!response.ok)throw new Error('Logout belum terkonfirmasi.');
+      if(version===generation&&!session)message.textContent='Sesi telah diakhiri. Papan terkunci.';
+    }catch{
+      if(version===generation&&!session)message.textContent='Tampilan terkunci. Pencabutan sesi di server belum terkonfirmasi; periksa koneksi.';
+    }
   };
   $('procurement-board-close').onclick=()=>dialog.close();
   dialog.addEventListener('close',()=>{generation++;panel.dataset.decisionEpoch=String(Number(panel.dataset.decisionEpoch??0)+1);clearInterval(timer);panel.replaceChildren();form.elements.password.value='';form.elements.new_password.value='';signature=null;if(changing)session=null;opener?.focus?.();});

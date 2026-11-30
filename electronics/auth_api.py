@@ -3,7 +3,7 @@ from urllib.parse import urlsplit
 
 from database import accounts
 import simulation_clock
-from local_domains import LOCAL_HOSTS, hostname
+from local_domains import LOCAL_HOSTS, hostname, enabled as local_domains_enabled
 
 
 class SiteScopeError(PermissionError):
@@ -15,7 +15,7 @@ def authorization(handler):
 
 
 def site_company(handler):
-    return LOCAL_HOSTS.get(hostname(getattr(handler, 'headers', {}).get('Host','')))
+    return LOCAL_HOSTS.get(hostname(getattr(handler, 'headers', {}).get('Host',''))) if local_domains_enabled() else None
 
 
 def enforce_site(handler):

@@ -8,6 +8,7 @@ from . import buyer_agent, seller_agent, stock_agent, procurement_agent, vendor_
 from .base import DecisionContext, customer_state
 from .availability import held_partner
 from .approval import refresh_expired
+from .turn_memory import TurnMemory
 from . import calendar
 
 
@@ -54,23 +55,21 @@ def run_turn(w, mode, *, predict, model_name, migrate, memory=None):
     role, execute = PHASES[phase]
     product = next((p for p in w["products"] if p["name"] == (case or {}).get("product")), None)
     quantity = (case or {}).get("quantity", 0)
-    roles = [role, "orchestrator"]
-    recalled = {}
-    if memory:
-        for owner in roles:
-            previous = memory.recall(owner, limit=1)
-            if previous:
-                recalled[owner] = previous[0]
-    context = DecisionContext(predict, model_name, recalled)
     clock=w.get("calendar")
+    retail_active = clock and clock["store_open"] and phase not in {"buyer","seller","stock"} and w["queue"]
+    recorder = TurnMemory(memory,w,[role,"orchestrator",*(["seller","stock"] if retail_active else [])])
+    context = DecisionContext(predict, model_name, recorder.recalled)
     # Retail remains independent while a procurement/shipment occupies the main phase.
-    if clock and clock["store_open"] and role not in {"buyer","seller","stock"} and w["queue"]:
+    if retail_active:
         saved_case,saved_phase=w["case"],w["phase"]
         customer=w["queue"].pop(0)
         item=next(p for p in w["products"] if p["name"]==customer["product"])
         w["case"]=customer
-        seller_agent.seller(context,w,customer,item,customer["quantity"],rng,mode,opening)
+        retail_quantity = customer["quantity"]
+        seller_agent.seller(context,w,customer,item,retail_quantity,rng,mode,opening)
+        recorder.capture("seller",customer,retail_quantity)
         stock_agent.stock(context,w,customer,item,0,rng,mode,opening)
+        recorder.capture("stock",customer)
         w["case"],w["phase"]=saved_case,saved_phase
     partner = held_partner(w, phase, case)
     if partner:
@@ -92,28 +91,10 @@ def run_turn(w, mode, *, predict, model_name, migrate, memory=None):
         else:
             execute(context, w, case, product, quantity, rng, mode, opening)
 
+    memory_case = (w['case'] if w['phase'] != 'buyer' else None) if phase == 'buyer' else case
+    recorder.capture(role,memory_case,quantity)
     refresh_expired(w)
     record_trade_result(w, previous_sales, previous_cogs)
-    cash_movement = "customer_receipts" if w["cash"] > previous_cash else "supplier_payments" if w["cash"] < previous_cash else None
-    record_cash_flow(w, previous_cash, cash_movement)
-    if memory:
-        event = w["history"][0] if w["history"] and w["history"][0]["tick"] == w["tick"] else {}
-        reason = ("Tawaran dinilai dari aturan harga dan kapasitas; rincian ada di portal perusahaan." if event.get("meeting") else
-                  "Opsi dibandingkan pada ongkir, kapasitas, ETA, dan tenggat." if event.get("carrier_quote") else
-                  event.get("detail") or f"Transisi {phase} → {w['phase']} dari state terverifikasi.")
-        for owner in roles:
-            facts = {"day": w["day"], "stock_units": product["units"] if product else None,
-                     "requested_units": quantity, "queue_size": len(w["queue"]),
-                     "online_suppliers": sum(w.get("company_availability",{}).get(v,True) for v in w["suppliers"]),
-                     "next_phase": w["phase"]}
-            if owner=="finance":
-                facts.update(cash=w["cash"],restock_fund=w["fund"],reserved=w["reserved"])
-            previous = recalled.get(owner)
-            if previous:
-                facts["prior_tick"] = previous["tick"]
-                if product and previous["subject"] == product["name"]:
-                    old_stock = previous["facts"].get("stock_units")
-                    if old_stock is not None:
-                        facts["stock_delta"] = product["units"] - old_stock
-            memory.remember(owner,w["tick"],w["day"],product["name"] if product else "Distrik",facts,
-                            event.get("title",w["phase"]),reason)
+    record_cash_flow(w, previous_cash)
+    recorder.capture("orchestrator",memory_case,quantity,event_role=role,decision=f"{phase} → {w['phase']}")
+    recorder.flush()

@@ -47,7 +47,13 @@ def hosts_with_domains(text, *, remove=False):
     return cleaned + ("" if not cleaned or cleaned.endswith("\n") else newline) + block
 
 
+def enabled():
+    return os.environ.get('BIZ_LOCAL_DOMAINS','1').strip().lower() not in {'0','false','no'}
+
+
 def configured():
+    if not enabled():
+        return False
     try:
         text = hosts_path().read_text(encoding="utf-8-sig")
     except OSError:

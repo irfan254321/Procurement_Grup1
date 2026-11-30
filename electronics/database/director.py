@@ -3,7 +3,7 @@ from .floors import director_plans, orders
 
 def overview(db, world):
     plans = director_plans(db,world)
-    deliveries = orders(world)
+    deliveries = orders(world,db)
     decisions = db.execute('SELECT rfq,actor,action,tick,day FROM procurement_approval_audit WHERE run_id=? ORDER BY id DESC LIMIT 20', (world['run_id'],)).fetchall()
     return dict(run_id=world['run_id'], tick=world['tick'], day=world['day'], plans=plans,
                 pending_count=sum(p['state'] in {'pending','stale'} for p in plans['plans']),

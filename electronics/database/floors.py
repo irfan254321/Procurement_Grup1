@@ -9,8 +9,31 @@ LABELS = {'seller':'Toko', 'stock':'Gudang', 'finance':'Keuangan', 'procurement'
           'deal':'Negosiasi', 'director':'Direktur'}
 
 
-def orders(world):
-    found = {}
+def decision_basis(need):
+    dataset = need.get('dataset') or {}
+    forecast = dataset.get('forecast') or {}
+    return dict(source=dataset.get('source'),observation_days=dataset.get('observation_days'),
+                stock=dataset.get('stock',need.get('stock_at_rfq')),incoming=dataset.get('incoming'),
+                forecast_3_days=forecast.get('forecast_3_days'),dynamic_rop=forecast.get('dynamic_rop'),
+                method=dataset.get('method'),recommended_units=dataset.get('recommended_units'),
+                quantity_override=dataset.get('quantity_override',False))
+
+
+def decision_risk(allocation):
+    """Unit-weighted estimates only; supplier identities and routes remain private."""
+    result = {}
+    for key in ('late_probability','damage_probability'):
+        known = [(lot.get('quantity') or 0,(lot.get('route') or {}).get(key)) for lot in allocation]
+        known = [(quantity,risk) for quantity,risk in known if quantity > 0 and risk is not None]
+        units = sum(quantity for quantity,_ in known)
+        result[key] = round(sum(quantity*risk for quantity,risk in known)/units,6) if units else None
+        result[key+'_units'] = units
+    return result
+
+
+def orders(world, db=None):
+    from .order_ledger import persisted_orders
+    found = persisted_orders(db,world.get('run_id')) if db is not None else {}
     for purchase in [*world.get('purchase_orders', []), world.get('last_purchase') or {}, world.get('case') or {}]:
         for order in purchase.get('orders', []):
             if order.get('id'):
@@ -26,6 +49,13 @@ def director_plans(db, world):
         human = plan.get('human_approval') or {}
         finance = plan.get('finance') or {}
         need = plan.get('need') or {}
+        basis = decision_basis(need)
+        allocation = plan.get('allocation') or []
+        reason = need.get('reason')
+        if not reason and basis['method']:
+            reason = (f"Usulan {plan['requested_units']} unit; stok {basis['stock']} unit, "
+                      f"prakiraan 3 hari {basis['forecast_3_days']} unit. Dasar: {basis['method']}; "
+                      f"{basis['observation_days']} hari pengamatan lengkap.")
         draft = world.get('procurement_drafts', {}).get(plan['rfq'])
         from agents.approval import problems
         issues = problems(world,draft) if draft and draft['state'] in {'pending','stale','approved'} else human.get('reasons') or []
@@ -34,7 +64,8 @@ def director_plans(db, world):
                           goods_cost=finance.get('goods_cost'), freight=finance.get('freight'),
                           vat=finance.get('vat'), invoice=finance.get('invoice'), profit=finance.get('profit'),
                           deadline_day=human.get('deadline_day'), current_day=world['day'],
-                          reason=need.get('reason','Pemenuhan kebutuhan restok BIZ.'),
+                          reason=reason or 'Rencana tersimpan belum memiliki rincian dasar jumlah.',
+                          basis=basis,risk_summary=decision_risk(allocation),
                           issues=issues, checks=finance.get('checks') or {},
                           revises=need.get('revises'), previous_deadline_day=need.get('previous_deadline_day'),
                           refresh_reason=need.get('refresh_reason'),
@@ -58,7 +89,7 @@ def workspace(db, world, floor):
                 'customers':world.get('queue',[]), 'results':world.get('customer_results',[])[-20:]}
     if floor == 'stock':
         return {**base, 'inventory':[{k:p.get(k) for k in ('name','display_name','units')} for p in world['products']],
-                'receipts':[{k:o.get(k) for k in ('id','product_label','quantity','received_quantity','damaged_quantity','status')} for o in orders(world)]}
+                'receipts':[{k:o.get(k) for k in ('id','product_label','quantity','received_quantity','damaged_quantity','status')} for o in orders(world,db)]}
     if floor == 'finance':
         data=company_finance(world)
         data.pop('last_purchase',None)
@@ -66,11 +97,11 @@ def workspace(db, world, floor):
         data['last_sale']={key:sale.get(key) for key in ('day','revenue','cost','total','vat')} if sale else None
         data['checks']=[dict(rfq=plan['rfq'],product=plan['product'],finance=plan.get('finance'),decision=plan.get('decision'))
                         for plan in operations.company_procurement_plans(db,world)['plans']]
-        return {**base, 'finance':data, 'invoices':[{k:o.get(k) for k in ('id','vendor','invoice','vat','status','paid_invoice')} for o in orders(world)]}
+        return {**base, 'finance':data, 'invoices':[{k:o.get(k) for k in ('id','vendor','invoice','vat','status','paid_invoice')} for o in orders(world,db)]}
     if floor == 'deal':
         return {**base, 'rounds':[r for r in operations.logs(db,'PT. Biz Indonesia Market') if r['kind']=='negotiation'],
                 'schedule':operations.negotiation_schedule(db,'PT. Biz Indonesia Market')}
     return {**base, 'plans':{**operations.company_procurement_plans(db,world),'can_decide':False},
-            'suppliers':world['suppliers'], 'orders':orders(world), 'requests':world.get('restock_requests',{}),
+            'suppliers':world['suppliers'], 'orders':orders(world,db), 'requests':world.get('restock_requests',{}),
             'catalogue':catalogue(world['products']),
             'supplier_catalogue':supplier_catalogue(world['products'], world['suppliers'])}
