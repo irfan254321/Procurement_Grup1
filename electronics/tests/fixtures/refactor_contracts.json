@@ -6,7 +6,7 @@
     },
     "public:/api/models": {
       "status": 200,
-      "sha256": "f8224d4b45f559dd5f53b9513b3801e45989287ae33b50b8acb183cf8323e7cc"
+      "sha256": "4ea1521f42dc0181ceaf82cfd4f106dd0b739a4fbdddc42b7c338b3f6097f364"
     },
     "public:/api/simulation": {
       "status": 200,
@@ -14,7 +14,7 @@
     },
     "public:/": {
       "status": 200,
-      "sha256": "f7fd17b277fe3574ee8aa027f9dd13cb9ef1c268fd938cb815ea9ebbcaa77a8b"
+      "sha256": "6a1921b58a76a1afc0969216afcb22f91a825ec2e7a790f677c29d15c1e4285c"
     },
     "public:/biz/": {
       "status": 200,

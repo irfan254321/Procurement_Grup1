@@ -47,3 +47,9 @@ header{min-height:72px;padding:16px clamp(20px,4vw,60px);box-shadow:0 1px 0 #fff
 /* Keep active district navigation readable on hover. */
 .tab.active:hover:not(:disabled){background:#315c52;color:#fff}
 #site-login-message.is-instruction{color:#315c52}
+.scenario-guide{margin:12px 0;padding:12px 14px;background:#f5f7f0;border:1px solid #dce6d7;border-radius:9px;font-size:12px;line-height:1.6}
+.scenario-guide p{font-size:12px;margin:0 0 7px}
+.scenario-guide p:empty{display:none}
+.scenario-guide summary{cursor:pointer;color:#285444;font-weight:600;font-size:12px}
+.scenario-guide details[open] summary{margin-bottom:9px}
+.scenario-guide #scenario-selected{padding-top:8px;border-top:1px solid #dce6d7}

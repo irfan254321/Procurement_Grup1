@@ -18,6 +18,7 @@ from agents import approval
 from agents.availability import change_availability
 from database import director, operations, storage
 from database.agent_memory import AgentMemory
+from scenarios import CATALOG as SCENARIO_CATALOG
 
 
 def check_world(world, approvals):
@@ -99,7 +100,7 @@ def main():
     options = parser.parse_args()
     if options.ticks < 800:
         parser.error('Gunakan minimal 800 giliran agar penantian/restart ikut diuji.')
-    scenarios = [(mode, 'normal') for mode in (*agent.OPENINGS, 'auto')]
+    scenarios = [(mode, 'normal') for mode in (*SCENARIO_CATALOG, 'auto')]
     scenarios += [('healthy', policy) for policy in ('wait', 'reject', 'supplier_offline', 'carriers_offline')]
     results = []
     options.output.parent.mkdir(parents=True, exist_ok=True)

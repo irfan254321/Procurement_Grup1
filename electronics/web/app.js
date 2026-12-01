@@ -11,7 +11,29 @@ const openingLabels = {
 const autoUnavailable = 'Server yang berjalan belum mendukung mode otomatis. Hentikan server lama dengan Ctrl+C, lalu jalankan kembali server dari folder proyek ini.';
 function activeMode(state){
   const mode=state?.mode;
-  return Object.hasOwn(openingLabels,mode)?mode:'auto';
+  return Object.hasOwn(openingLabels,mode)||state?.scenario?.id===mode?mode:'auto';
+}
+
+function configureScenarioOptions(metadata){
+  const choices=metadata.scenario_catalog;
+  if(Array.isArray(choices)&&choices.length){
+    $('scenario').innerHTML=choices.map(item=>'<option value="'+esc(item.id)+'">'+esc(item.label)+'</option>').join('');
+  }
+  $('scenario').onchange=renderScenarioGuide;
+}
+
+function renderScenarioGuide(){
+  const description=$('scenario-description');if(!description)return;
+  const choice=models?.scenario_catalog?.find(item=>item.id===$('scenario').value);
+  description.textContent=choice?.description??'';
+  const steps=$('scenario-steps'),expected=$('scenario-expected');
+  if(steps)steps.textContent=choice?.steps??'';
+  if(expected)expected.textContent=choice?.expected??'';
+  const current=$('scenario-selected');
+  if(current){
+    current.hidden=!world?.scenario;
+    current.textContent=world?.scenario?'Skenario sesi ini: '+world.scenario.label+'. '+world.scenario.description:'';
+  }
 }
 const offices = {
  director:{name:"Ruang Direktur",color:"#bc9b51",icon:"◇",level:5,x:3,y:3},
@@ -381,8 +403,9 @@ function render(next){
   if(!world||!models)return;
   district3D?.update(world);
   const mode=activeMode(world);
-  const opening=openingLabels[world.opening]??openingLabels[mode];
+  const opening=world.scenario?.label??openingLabels[world.opening]??openingLabels[mode];
   $('scenario-current').textContent=[mode==='auto'?'Sesi otomatis':'Sesi uji',opening&&'Awal '+opening].filter(Boolean).join(' · ');
+  renderScenarioGuide();
   const latest=world.history[0];
   renderLiveScene(latest);
   $('clock').textContent=world.calendar?'Hari '+world.day+' · '+world.calendar.time+' · '+(world.calendar.store_open?'Toko buka':'Toko tutup'):'Giliran '+world.tick;
@@ -712,6 +735,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
   }
   const [initial,metadata]=await Promise.all([api('/api/world'),api('/api/models')]);
   models=metadata;
+  configureScenarioOptions(metadata);
   $('scenario').value=activeMode(initial);
   const names=[...new Set(initial.products.flatMap(p=>p.vendors.map(v=>v.name)))].sort();
   names.slice(0,vendorLots.length).forEach((name,i)=>{const [x,y,floors]=vendorLots[i];vendors[name]={name,x,y,floors,index:i,color:colors[i]}});

@@ -94,6 +94,20 @@ Untuk menghapus alias, jalankan perintah "python electronics/local_domains.py --
 
 ## Menggunakan aplikasi
 
+Panel **Kontrol simulasi → Mode saat mulai ulang** menyediakan kondisi awal dan
+panduan pengujian. Selain stok sehat/kosong, dana terbatas, kerusakan, permintaan
+naik, dan hari biasa, tersedia penantian Direktur, keputusan Ya/Tidak dan PO ganda,
+pemasok termurah offline, ekspedisi termurah offline, hak akses, jam tutup, serta
+pemulihan setelah restart. Pilih mode lalu gunakan **Mulai ulang skenario** dengan
+akun simulator. **Otomatis · awal acak** memilih dari seluruh 13 kondisi awal.
+
+Reset pada skenario persetujuan/restart menjalankan agen sampai usulan lolos
+Keuangan dan menunggu Direktur (maksimal 60 giliran persiapan). Langkah dan memori
+tersebut tetap dicatat; tidak ada persetujuan atau PO otomatis. Skenario hak akses
+dan restart memerlukan tindakan nyata sesuai panduan. Untuk menguji restart,
+hentikan/jalankan server dengan database yang sama; jangan memakai tombol reset.
+Sesi legacy tanpa kalender tetap memakai enam kondisi awal lama.
+
 Gerakan agen 3D memakai jalur yang mempertimbangkan meja, kursi, rak, dan area muat. Agen memutari furnitur saat berganti tugas, masuk kantor, dan keluar kantor. Target di rak diarahkan ke sisi yang dapat dijangkau.
 
 Saat pemasok atau pengangkut di-offline-kan, agen di ruangannya berjalan ke pintu lalu menghilang. Saat perusahaan diaktifkan, agen masuk melalui pintu dan kembali ke tempat kerja. Ruangan yang dibuka dalam kondisi offline langsung kosong. Preferensi kurangi gerakan menampilkan perubahan secara langsung.

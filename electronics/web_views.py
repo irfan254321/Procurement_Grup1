@@ -202,6 +202,8 @@ def visual_world(world):
     visible = {key:copy.deepcopy(world.get(key)) for key in
                ('tick','day','run_id','mode','opening','phase','scene','company_availability','calendar')}
     visible['visual_only'] = True
+    if world.get('scenario'):
+        visible['scenario'] = copy.deepcopy(world['scenario'])
     case = world.get('case') or {}
     visible['negotiation'] = None
     if world['phase'] in {'vendor_open','counter','vendor_reply','vendor_result'}:

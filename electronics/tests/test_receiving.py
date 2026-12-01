@@ -286,7 +286,8 @@ class ReceivingTests(unittest.TestCase):
             reset = request("/api/reset/auto", "POST")
             self.assertEqual(reset["mode"], "auto")
             world = request("/api/step/auto", "POST")
-            self.assertEqual(world["tick"], 1)
+            # A new presentation preset may prepare real turns during reset.
+            self.assertEqual(world["tick"], reset["tick"] + 1)
             self.assertEqual(world["opening"], reset["opening"])
 
     def test_company_websites_follow_offline_and_reopening(self):

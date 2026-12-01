@@ -18,6 +18,7 @@ from agents.availability import change_availability, online
 from database import company_access, operations, storage, accounts, sessions, director, floors
 import simulation_clock
 import world_state
+import scenarios
 import auth_api
 auth_api.server = sys.modules[__name__]
 from database.agent_memory import AgentMemory
@@ -46,7 +47,7 @@ if supplier_bundle is None:
 SUPPLIER_REPORT = supplier_bundle["report"]
 DB = WORLD_DATABASE
 OPENINGS = ("healthy", "normal", "stock", "cash", "damage", "supply")
-SCENARIOS = ("auto", *OPENINGS)
+SCENARIOS = scenarios.MODES
 SCENARIO_ENDPOINTS = {
     "/api/reset": ("reset", "auto"),
     **{f"/api/{action}/{scenario}": (action, scenario)
@@ -105,6 +106,15 @@ def initialize():
 
 def new_world(mode="auto", *, rng=None, calendar_enabled=True):
     """Compatibility entry point; callers retain the same arguments and result."""
+    if calendar_enabled and (mode == 'auto' or mode in scenarios.EXTRA_MODES):
+        selected = (rng or SystemRandom()).choice(tuple(scenarios.CATALOG)) if mode == 'auto' else mode
+        world = world_state.create_world(
+            scenarios.CATALOG[selected]['opening'], catalog=CATALOG,
+            reference_catalog=REFERENCE_CATALOG, openings=OPENINGS,
+            rng=rng, calendar_enabled=True,
+        )
+        world['mode'] = mode
+        return scenarios.configure(world, selected)
     return world_state.create_world(
         mode, catalog=CATALOG, reference_catalog=REFERENCE_CATALOG, openings=OPENINGS,
         rng=rng, calendar_enabled=calendar_enabled,
@@ -148,6 +158,14 @@ def advance_world(db):
     step(world, world["mode"], memory=AgentMemory(db))
     operations.capture_turn(db, world)
     _save_simulation(db, world)
+
+
+def _prepare_scenario(db, world):
+    def advance(state):
+        step(state, state['mode'], memory=AgentMemory(db))
+        operations.capture_turn(db, state)
+        _save_simulation(db, state)
+    scenarios.prepare(world, advance)
 
 
 def _company_endpoint(segments):
@@ -199,6 +217,7 @@ class Handler(HTTPResponseMixin, BaseHTTPRequestHandler):
             policy = {key: value for key, value in COMPANY_POLICY.items()
                       if internal or key not in {"offer_floor_multiplier", "offer_opening_multiplier"}}
             self.send_data({"roles": AGENTS, "benchmark": REPORT, "scenarios": SCENARIOS,
+                            "scenario_catalog": scenarios.public_catalog(),
                             "predictive_models":json.loads((DATA/"predictive-metrics.json").read_text()) if (DATA/"predictive-metrics.json").exists() else None,"supplier_model": SUPPLIER_REPORT, "company_policy": {
                                 **policy,
                                 "sites": {COMPANY_NAMES[slug]: "http://" + domain + "/"
@@ -332,6 +351,8 @@ class Handler(HTTPResponseMixin, BaseHTTPRequestHandler):
                 world = new_world(mode)
                 storage.clear_scenario(db)
                 operations.capacity_alerts(db, world)
+                sessions.initialize(db, world)
+                _prepare_scenario(db, world)
             else:
                 step(world, mode, memory=AgentMemory(db))
                 operations.capture_turn(db, world)
