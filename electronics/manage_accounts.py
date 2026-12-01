@@ -16,7 +16,7 @@ def main(argv=None):
     initialize = commands.add_parser("init", help="Buat akun yang belum ada; password lama dipertahankan.")
     initialize.add_argument("--mode", choices=("demo", "random"))
     commands.add_parser("list", help="Daftar ID akun dan hak akses; tanpa password.")
-    reset = commands.add_parser("reset", help="Reset password, cabut sesi, wajib ganti lagi.")
+    reset = commands.add_parser("reset", help="Pemulihan opsional password; mode demo tidak wajib ganti lagi.")
     targets = reset.add_mutually_exclusive_group(required=True)
     targets.add_argument("--username", help="Satu ID akun aktif.")
     targets.add_argument("--all", action="store_true", help="Seluruh akun aktif, termasuk simulator.")

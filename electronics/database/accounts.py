@@ -88,12 +88,20 @@ def ensure_schema(db, companies, *, mode=None):
         if legacy:
             salt, digest = legacy
             password = "Gunakan kata sandi perusahaan sebelumnya"
-        db.execute("INSERT INTO users(username,company_slug,role,salt,digest) VALUES (?,?,?,?,?)",
-                   (username, slug, role, salt, digest))
+        db.execute("INSERT INTO users(username,company_slug,role,salt,digest,must_change_password) VALUES (?,?,?,?,?,?)",
+                   (username, slug, role, salt, digest, int(selected_mode == 'random')))
         created.append(dict(username=username, password=password, role=role,
                             company_slug=slug, company_name=name, migrated=bool(legacy),
                             password_mode=selected_mode))
         _audit(db, username, "account_created", {"role": role, "company_slug": slug})
+    # Existing passwords and sessions survive updates. Only release the old
+    # first-login gate when the stored password is already the documented demo.
+    if selected_mode == 'demo':
+        for user_id, slug, salt, digest in db.execute(
+                'SELECT id,company_slug,salt,digest FROM users WHERE must_change_password=1 AND active=1').fetchall():
+            if compare_digest(password_digest(initial_password(slug, mode='demo'), salt), digest):
+                db.execute('UPDATE users SET must_change_password=0 WHERE id=?', (user_id,))
+                _audit(db, None, 'demo_login_gate_removed', {'user_id': user_id})
     for floor,username in ACCOUNTS.items():
         db.execute('UPDATE users SET floor_slug=? WHERE username=? AND company_slug=?',(floor,username,'biz'))
     for slug in companies:
@@ -198,8 +206,8 @@ def reset_password(db, username, *, mode=None):
         raise ValueError("Akun aktif tidak ditemukan. Gunakan perintah list untuk melihat ID akun.")
     selected_mode = password_mode(mode)
     password, salt = initial_password(row[2], mode=selected_mode), secrets.token_bytes(24)
-    db.execute("""UPDATE users SET salt=?,digest=?,must_change_password=1,failures=0,retry_after=0
-        WHERE id=?""", (salt, password_digest(password, salt), row[0]))
+    db.execute("""UPDATE users SET salt=?,digest=?,must_change_password=?,failures=0,retry_after=0
+        WHERE id=?""", (salt, password_digest(password, salt), int(selected_mode == 'random'), row[0]))
     db.execute("DELETE FROM user_sessions WHERE user_id=?", (row[0],))
     _audit(db, row[1], "password_reset_local", {"password_mode": selected_mode})
     return dict(username=row[1], password=password, company_slug=row[2], role=row[3],
@@ -213,11 +221,13 @@ def export_credentials(path, credentials):
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     heading = ("# Akun lokal TowerAgent\n\nDokumen pribadi untuk administrator. Jangan unggah ke GitHub. "
-               "Password di bawah adalah password awal; pengguna wajib menggantinya setelah login pertama. "
+               "Mode demo dapat langsung dipakai tanpa ganti password; mode random wajib diganti saat login pertama. "
                "Dokumen ini tidak mengikuti perubahan password pengguna.\n\n"
                "| Perusahaan / peran | Username | Password awal | Peran |\n"
                "|---|---|---|---|\n")
     existing = target.read_text(encoding="utf-8") if target.exists() else heading
+    existing = existing.replace('Password di bawah adalah password awal; pengguna wajib menggantinya setelah login pertama.',
+                                'Mode demo dapat langsung dipakai tanpa ganti password; mode random wajib diganti saat login pertama.')
     existing = "\n".join(line for line in existing.splitlines() if not line.rstrip().endswith('| government |') and '`admin.biz`' not in line) + "\n"
     # Replace reset accounts rather than leaving contradictory password rows.
     usernames = {c['username'] for c in credentials}

@@ -1,6 +1,6 @@
 """Business phases owned by the vendor agent."""
 
-from supply_chain import active_order, summarize_purchase
+from supply_chain import active_order, activate_order, summarize_purchase
 from .base import NEGOTIATION_ROUNDS, OFFER_FLOOR_MULTIPLIER, OFFER_OPENING_MULTIPLIER, meeting, record_receipt, rupiah, shipment_snapshot
 
 
@@ -72,6 +72,9 @@ def shipping(ctx, w, c, p, q, rng, mode, opening):
 
     for order in c.get("orders", []):
         order["status"] = "shipping"
+    if c.get("orders"):
+        c["orders"].sort(key=lambda order:(order["arrival_day"],order["id"]))
+        activate_order(c,c["orders"][0])
     ctx.record(w,"vendor","Barang dalam perjalanan",f"{len(c.get('orders',[])) or 1} kiriman pemasok menuju Gudang BIZ; diterima menurut urutan ETA simulasi.")
     w["history"][0].update(shipment="shipping", vendor=c["vendor"], shipments=shipment_snapshot(c))
     w["phase"] = "receive"

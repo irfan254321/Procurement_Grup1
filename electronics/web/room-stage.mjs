@@ -474,6 +474,7 @@ export function buildRoomStage(THREE, scene, room, role, assets = {}) {
         const available=(counts.get(product?.name)??0)>0;
         item.name=product?.display_name??product?.name??booth.category+' '+(index+1);
         item.userData.stockAvailable=available;
+          item.visible=available;
         patch.material.color.set(available?'#bed5c7':'#e3c3be');
         indicator.material.color.set(available?'#338b60':'#a44c55');
       });

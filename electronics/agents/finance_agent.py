@@ -143,7 +143,7 @@ def invoice_check(ctx, w, c, p, q, rng, mode, opening):
                    f"ditagihkan. Keuangan membayar {rupiah(invoice)} kepada {c['vendor']}.", "paid")
     pending = [candidate for candidate in c.get("orders", []) if candidate["status"] != "paid"]
     if pending:
-        activate_order(c, pending[0])
+        activate_order(c, min(pending,key=lambda order:(order['arrival_day'],order['id'])))
         w["phase"] = "receive"
     else:
         if c.get("orders"):

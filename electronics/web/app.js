@@ -29,7 +29,7 @@ const vendors={};
 const carriers={};
 const canvas = $('scene'), ctx = canvas.getContext('2d');
 let world, models, selected='stock', timer, busy=false, playing=true, activePoll=null, demoBusy=false;
-let movement=0, paintedTick=-1, district3D;
+let movement=0, paintedTick=-1, paintedRun, district3D;
 let districtZoom=1;
 function selectDistrictBuilding(key){
   if(!offices[key]&&!vendors[key]&&!carriers[key])return;
@@ -196,7 +196,7 @@ function activeShipments(event){
   if(event?.shipment!=='shipping')return '';
   const shipments=(event.shipments??[]).filter(order=>order.route?.carrier);
   if(!shipments.length)return '';
-  const rows=shipments.map(order=>'<li><div><strong>'+esc(order.route.carrier)+'</strong><span>'+esc(order.quantity)+' unit</span></div>'+
+  const rows=shipments.map(order=>'<li><div><strong>'+esc(order.route.carrier)+'</strong>'+(Number.isFinite(order.quantity)?'<span>'+esc(order.quantity)+' unit</span>':'')+'</div>'+
     '<p>Terminal → Jemput di '+esc(order.vendor)+' → Gudang BIZ</p></li>');
   return '<section class="active-shipments" aria-label="Kiriman aktif"><h3>Penjemputan dan pengantaran</h3><ul>'+rows.join('')+'</ul></section>';
 }
@@ -262,27 +262,24 @@ function vendorFromEvent(event){
 }
 
 function renderLiveScene(latest){
-  if(paintedTick===world.tick)return;
+  if(paintedTick===world.tick&&paintedRun===world.run_id)return;
   paintedTick=world.tick;
+  paintedRun=world.run_id;
   movement=performance.now();
 
   const panel=$('live-scene');
-  if(world.visual_only){panel.hidden=true;return;}
-  panel.hidden=!(latest?.meeting||latest?.carrier_quote||latest?.shipment||latest?.inspection);
-  if(latest?.carrier_quote){
-    panel.innerHTML=carrierQuoteScene(latest.carrier_quote);
-  }else if(latest?.inspection&&latest.shipment==='delivered'){
-    panel.innerHTML=shippingScene(latest.shipment,latest.inspection.vendor,latest);
-  }else if(latest?.inspection){
-    panel.innerHTML=inspectionScene(latest);
-  }else if(latest?.meeting){
-    panel.innerHTML=negotiationScene({company:'PT. Biz Indonesia Market',...latest.meeting});
-  }else if(latest?.shipment){
-    panel.innerHTML=activeShipments(latest)||shippingScene(latest.shipment,
-      latest.shipments?.length>1?`${latest.shipments.length} kiriman pemasok`:latest.vendor);
-  }else{
-    panel.replaceChildren();
-  }
+  const activity=liveSceneEvent(world,latest);
+  panel.hidden=!activity;
+  if(!activity){panel.replaceChildren();delete panel.dataset.activity;return;}
+  const signature=JSON.stringify([world.run_id,activity]);
+  if(panel.dataset.activity===signature)return;
+  panel.dataset.activity=signature;
+  if(activity.carrier_quote)panel.innerHTML=carrierNegotiationScene(activity.carrier_quote);
+  else if(activity.meeting)panel.innerHTML=negotiationScene({company:'PT. Biz Indonesia Market',...activity.meeting});
+  else if(activity.inspection&&activity.shipment==='delivered')panel.innerHTML=shippingScene('delivered',activity.inspection.vendor,activity);
+  else if(activity.inspection)panel.innerHTML=inspectionScene(activity);
+  else panel.innerHTML=shippingScene(activity.shipment,
+    activity.shipments?.length>1?'Kiriman pemasok':activity.vendor)+activeShipments(activity);
 }
 
 function renderDistrictMarkers(latest){
@@ -709,7 +706,8 @@ document.addEventListener('DOMContentLoaded',async()=>{
  try{
   if(typeof roomOrders!=='function'||typeof renderInterior!=='function'||typeof roomJobs!=='function'
       ||typeof renderCompanyDashboard!=='function'||typeof negotiationScene!=='function'
-      ||typeof shippingScene!=='function'||typeof inspectionScene!=='function'||typeof carrierQuoteScene!=='function'){
+      ||typeof shippingScene!=='function'||typeof inspectionScene!=='function'||typeof carrierQuoteScene!=='function'
+      ||typeof carrierNegotiationScene!=='function'||typeof liveSceneEvent!=='function'){
     throw new Error('Berkas tampilan belum lengkap. Muat ulang halaman untuk melanjutkan.');
   }
   const [initial,metadata]=await Promise.all([api('/api/world'),api('/api/models')]);

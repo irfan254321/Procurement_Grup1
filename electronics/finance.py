@@ -95,9 +95,11 @@ def balance_sheet(world):
     vat_due = vat_balance(tax)
     case = world.get("case") or {}
     # Goods enter inventory at inspection. The matching payment clears the accrual.
-    received = world["phase"] in {"invoice_check", "invoice_correction"}
-    payable = case.get("expected_invoice", 0) if received else 0
-    pending_input_vat = round(max(0, payable - case.get("accepted_cost", payable)), 4) if received else 0
+    cases = [(world['phase'],case),*[(entry['phase'],entry['case']) for entry in world.get('fulfillment_queue',[])]]
+    received = [item for phase,item in cases if phase in {'invoice_check','invoice_correction'}]
+    payable = round(sum(item.get('expected_invoice',0) for item in received),4)
+    pending_input_vat = round(sum(max(0,item.get('expected_invoice',0)-item.get('accepted_cost',item.get('expected_invoice',0)))
+                                  for item in received),4)
     inventory = [{"name": item["name"], "units": item["units"], "value": round(item["units"] * item["cost"], 4)}
                  for item in world["products"]]
     inventory_value = round(sum(item["value"] for item in inventory), 4)

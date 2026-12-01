@@ -117,7 +117,7 @@ def _public_case(case, phase):
 def public_world(world):
     """Expose live activity while keeping financial and archived negotiation details private."""
     result = {key: value for key, value in world.items()
-              if key not in PRIVATE_WORLD_FIELDS and key != "procurement_drafts"}
+              if key not in PRIVATE_WORLD_FIELDS and key not in {"procurement_drafts","fulfillment_queue"}}
     result["tax"] = {"rate": world["tax"]["rate"]}
     result["products"] = [{key: value for key, value in product.items() if key not in {"cost", "demand_dataset"}}
                           for product in world["products"]]
@@ -190,12 +190,33 @@ def observer_world(world):
     return result
 
 
+def visual_meeting(meeting):
+    """Actor/choreography metadata only; prices, predictions and reasons stay private."""
+    return {**{key:meeting[key] for key in ('vendor','round','vendorPosition','vendorTotal') if key in meeting},
+            'event':{key:value for key,value in meeting.get('event',{}).items() if key in {'speaker','action'}}}
+
+
 def visual_world(world):
     """Public rendering contract. Numeric business facts belong to floor APIs."""
     import copy
     visible = {key:copy.deepcopy(world.get(key)) for key in
                ('tick','day','run_id','mode','opening','phase','scene','company_availability','calendar')}
     visible['visual_only'] = True
+    case = world.get('case') or {}
+    visible['negotiation'] = None
+    if world['phase'] in {'vendor_open','counter','vendor_reply','vendor_result'}:
+        vendor = case.get('vendor')
+        if world['phase']=='vendor_open' and case.get('candidates') and case.get('vendor_index',0)<len(case['candidates']):
+            vendor = case['candidates'][case.get('vendor_index',0)]['name']
+        if vendor:
+            recent = next((event['meeting'] for event in world.get('history',[])
+                           if event.get('meeting',{}).get('vendor')==vendor),None)
+            visible['negotiation'] = visual_meeting(recent or {'vendor':vendor})
+    from database.floors import orders
+    from hashlib import sha256
+    visible['shipments'] = [dict(id=sha256((str(world.get('run_id'))+o['id']).encode()).hexdigest()[:16],
+                                 vendor=o['vendor'],route={'carrier':o.get('route',{}).get('carrier')})
+                            for o in orders(world) if o.get('status')=='shipping']
     # A bounded visual fill indicator is deliberately not the real inventory count.
     visible['products'] = [{**photo(p['name']),**{key:p[key] for key in ('name','display_name','brand','model','category','retail','retail_idr') if key in p},
                             'units':0 if not p['units'] else 1,
@@ -211,10 +232,12 @@ def visual_world(world):
     for event in world.get('history',[])[:20]:
         safe={k:event[k] for k in ('tick','role','title','shipment','vendor') if k in event}
         safe['detail']='Aktivitas '+str(event.get('role','perusahaan'))+'.'
+        if event.get('meeting'):
+            safe['meeting']=visual_meeting(event['meeting'])
         if event.get('shipments'):
             safe['shipments']=[{'vendor':s.get('vendor'),'route':{'carrier':s.get('route',{}).get('carrier')}} for s in event['shipments']]
         if event.get('inspection'):
-            safe['inspection']={k:event['inspection'][k] for k in ('vendor','carrier','state') if k in event['inspection']}
+            safe['inspection']={k:event['inspection'][k] for k in ('vendor','carrier','product','state') if k in event['inspection']}
             safe['inspection']['damaged']=bool(event['inspection'].get('damaged'))
         if event.get('carrier_quote'):
             quote=event['carrier_quote']

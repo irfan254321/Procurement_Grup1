@@ -33,8 +33,9 @@ def decision_risk(allocation):
 
 def orders(world, db=None):
     from .order_ledger import persisted_orders
+    from agents.fulfillment import purchases
     found = persisted_orders(db,world.get('run_id')) if db is not None else {}
-    for purchase in [*world.get('purchase_orders', []), world.get('last_purchase') or {}, world.get('case') or {}]:
+    for purchase in [*world.get('purchase_orders', []),*purchases(world), world.get('last_purchase') or {}, world.get('case') or {}]:
         for order in purchase.get('orders', []):
             if order.get('id'):
                 found[order['id']] = order
@@ -44,6 +45,7 @@ def orders(world, db=None):
 def director_plans(db, world):
     """Explicit decision document; no operational allocation or routing fields."""
     source = operations.company_procurement_plans(db, world)
+    deliveries = orders(world,db)
     plans = []
     for plan in source['plans']:
         human = plan.get('human_approval') or {}
@@ -59,13 +61,27 @@ def director_plans(db, world):
         draft = world.get('procurement_drafts', {}).get(plan['rfq'])
         from agents.approval import problems
         issues = problems(world,draft) if draft and draft['state'] in {'pending','stale','approved'} else human.get('reasons') or []
+        execution = None
+        if draft and draft['state']=='approved':
+            execution = dict(label='Antrean penerbitan PO · diperiksa ulang sebelum terbit',state='queued')
+        elif draft and draft.get('po'):
+            batch = [order for order in deliveries if order['id'].startswith(draft['po']+'-')]
+            states = {order.get('status') for order in batch}
+            status = ('paid' if states=={'paid'} else 'invoice_hold' if 'invoice_hold' in states or 'corrected' in states else
+                      'shipping' if 'shipping' in states else 'packing' if 'packing' in states else
+                      'inspected' if 'inspected' in states else 'reserved')
+            labels = dict(paid='Selesai · seluruh faktur dibayar',invoice_hold='Pemeriksaan / koreksi faktur',
+                          shipping='Barang dalam perjalanan',packing='Pemasok menyiapkan barang',
+                          inspected='Barang diterima · pemeriksaan faktur',reserved='PO terbit · menunggu pengemasan')
+            execution = dict(po=draft['po'],state=status,label=labels[status],
+                             eta_day=max((o.get('arrival_day',world['day']) for o in batch),default=None))
         plans.append(dict(rfq=plan['rfq'], product=plan['product'], quantity=plan['requested_units'],
                           state=human.get('state','preparing'), revision=human.get('revision'),
                           goods_cost=finance.get('goods_cost'), freight=finance.get('freight'),
                           vat=finance.get('vat'), invoice=finance.get('invoice'), profit=finance.get('profit'),
                           deadline_day=human.get('deadline_day'), current_day=world['day'],
                           reason=reason or 'Rencana tersimpan belum memiliki rincian dasar jumlah.',
-                          basis=basis,risk_summary=decision_risk(allocation),
+                          basis=basis,risk_summary=decision_risk(allocation),execution=execution,
                           issues=issues, checks=finance.get('checks') or {},
                           revises=need.get('revises'), previous_deadline_day=need.get('previous_deadline_day'),
                           refresh_reason=need.get('refresh_reason'),

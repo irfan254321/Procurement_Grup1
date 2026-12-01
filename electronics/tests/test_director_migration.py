@@ -29,7 +29,7 @@ class MigrationTests(unittest.TestCase):
             self.assertFalse(db.execute("SELECT 1 FROM users WHERE role='government'").fetchone())
             director = next(c for c in created if c['username']=='direktur.biz')
             self.assertNotEqual(director['password'],password)
-            self.assertTrue(accounts.authenticate(db,'direktur.biz',director['password'])[1]['must_change_password'])
+            self.assertFalse(accounts.authenticate(db,'direktur.biz',director['password'])[1]['must_change_password'])
             self.assertEqual(accounts.ensure_schema(db,{'biz':'BIZ','cloudsoft':'CloudSoft'}),[])
 
     def test_transfer_preserves_active_run_and_committed_orders(self):

@@ -238,6 +238,24 @@ export async function createRoom3D() {
         person.pin.style.top=50-50*point.y+'%';
       }
     }
+    const occupied=[];
+    const width=mount.clientWidth,height=mount.clientHeight;
+    const pins=[...actors.values()].map(state=>state.person.pin).filter(pin=>pin&&!pin.hidden);
+    pins.sort((a,b)=>Number(b.matches(':hover,:focus-visible'))-Number(a.matches(':hover,:focus-visible')));
+    for(const pin of pins){
+      const w=pin.offsetWidth,h=pin.offsetHeight;
+      const x=Math.max(w/2+3,Math.min(width-w/2-3,parseFloat(pin.style.left)*width/100));
+      let bottom=parseFloat(pin.style.top)*height/100;
+      if(!pin.matches(':hover,:focus-visible')){
+        for(let attempt=0;attempt<pins.length;attempt++){
+          const overlap=occupied.find(rect=>x+w/2>rect.left-4&&x-w/2<rect.right+4&&bottom>rect.top-4&&bottom-h<rect.bottom+4);
+          if(!overlap)break;
+          bottom=overlap.top-5;
+        }
+        pin.style.left=x/width*100+'%';pin.style.top=bottom/height*100+'%';
+      }
+      occupied.push({left:x-w/2,right:x+w/2,top:bottom-h,bottom});
+    }
     renderer.render(scene,camera);
     frame=requestAnimationFrame(draw);
   }
@@ -266,7 +284,7 @@ export async function createRoom3D() {
         const label=node.children[index];
         const variants=products.filter(product=>showroomCategory(product)===category);
         const available=variants.filter(product=>product.units>0).length;
-        label.lastElementChild.textContent=available+' dari '+variants.length+' tersedia';
+        label.lastElementChild.textContent=available+' dari '+variants.length+' model tersedia';
         label.setAttribute('aria-pressed',String(category===selectedBooth));
         label.classList.toggle('sold-out',available===0);
         point.set(x,2.52,z-.52).project(camera);
@@ -356,7 +374,10 @@ export async function createRoom3D() {
       actors.delete(id);
     }
     for(const [index,person] of people.entries()){
-      const existing=actors.get(person.id);
+      let existing=actors.get(person.id);
+      if(existing&&existing.person.company!==person.company){
+        existing.actor.root.removeFromParent();existing.actor.dispose();actors.delete(person.id);existing=null;
+      }
       const offline=person.offline===true;
       if(!existing&&offline){
         if(person.pin)person.pin.hidden=true;

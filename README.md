@@ -48,6 +48,13 @@ Panduan penggunaan, dataset, pelatihan ulang, dan kredit aset tersedia di [pandu
 
 ## Ruang kerja per lantai dan perusahaan
 
-BIZ memakai enam akun lantai terpisah; tiap pemasok/ekspedisi memakai satu akun perusahaan. Data privat hanya dibuka oleh akun pemilik, termasuk melalui API. ID dan password demo instalasi baru tersedia di **[akun-lokal.md](electronics/akun-lokal.md)** dan disertakan di GitHub. Semua pengguna wajib mengganti password awal. Password akun yang sudah ada tetap dipertahankan saat restart atau pembaruan kode.
+Jika password demo tidak cocok pada instalasi laptop lain, perbarui kode lalu klik
+dua kali **[`RESET-AKUN-DEMO.cmd`](RESET-AKUN-DEMO.cmd)** pada laptop yang menjalankan
+server. Perintah ini menyelaraskan seluruh akun aktif dengan daftar demo, mencadangkan
+SQLite, dan mempertahankan transaksi serta persetujuan. Pengguna perlu login kembali
+tanpa wajib mengganti password demo. Jika memakai server bersama, reset dilakukan di server
+yang diakses, bukan di laptop browser.
+
+BIZ memakai enam akun lantai terpisah; tiap pemasok/ekspedisi memakai satu akun perusahaan. Data privat hanya dibuka oleh akun pemilik, termasuk melalui API. ID dan password demo instalasi baru tersedia di **[akun-lokal.md](electronics/akun-lokal.md)** dan disertakan di GitHub. Mode demo tidak mewajibkan penggantian password; mode random tetap mewajibkannya saat login pertama. Password akun yang sudah ada tetap dipertahankan saat restart atau pembaruan kode.
 
 Gunakan `electronics/manage_accounts.py list` untuk daftar ID akun dan `reset --username ID --mode demo` dari terminal server jika lupa password. Perintah reset membuat cadangan, mencabut sesi akun, dan memperbarui dokumen privat di folder database. Untuk server dengan password awal acak, atur `BIZ_INITIAL_PASSWORD_MODE=random`. Lihat [panduan akun dan penggunaan](electronics/README.md#akun-lantai-biz-dan-perusahaan) serta [deployment backend](electronics/README.md#deployment-backend-python-dari-github).

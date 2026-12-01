@@ -45,7 +45,11 @@ export function districtTransport(vendor,route=[],carrier){
   ]:null;
   const compact=points=>points.filter(([x,z],index)=>!index||x!==points[index-1][0]||z!==points[index-1][1])
     .map(([x,z])=>new THREE.Vector3(x,0,z));
-  return {approach:approach&&compact(approach),delivery:compact(delivery)};
+  const returnTrip=carrier?[
+    [BIZ_DOCK.x,BIZ_DOCK.z],[BIZ_DOCK.x,depotZ],[-24.45,depotZ],
+    [-24.45,southZ],[carrier.x,southZ],[carrier.x,carrier.dockZ],
+  ]:[...delivery].reverse();
+  return {approach:approach&&compact(approach),delivery:compact(delivery),returnTrip:compact(returnTrip)};
 }
 
 function createBatch(scene){

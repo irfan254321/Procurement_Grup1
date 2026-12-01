@@ -8,7 +8,7 @@ function updatePortalSummary(data,user){
   world={products:(data.catalogue??data.products??data.inventory??[]).map(product=>({name:product.sku??product.name,display_name:product.display_name??product.model??product.name}))};
   $('portal-username').textContent=user.username??'';$('portal-day').textContent='Hari '+data.day+(data.calendar?' · '+data.calendar.time+' · '+(data.calendar.store_open?'Toko buka':'Toko tutup'):' · Giliran '+data.tick);
   const rows=data.floor==='company'?[
-    ['Status perusahaan',data.online?'Online':'Offline'],[(data.catalogue??[]).length?'SKU katalog':'Unit pada jadwal',(data.catalogue??[]).length||data.schedule.reduce((sum,lot)=>sum+(lot.quantity??0),0)],['Jadwal pengiriman',data.schedule.length],['Aktivitas tercatat',data.rounds.length]
+    ['Status perusahaan',data.online?'Online':'Offline'],[(data.catalogue??[]).length?'SKU katalog':'Unit pada jadwal',(data.catalogue??[]).length||data.schedule.reduce((sum,lot)=>sum+(lot.quantity??lot.units??0),0)],['Jadwal pengiriman',data.schedule.length],['Aktivitas tercatat',data.rounds.length]
   ]:data.floor==='procurement'?[
     ['Rencana pengadaan',data.plans.plans.length],['Pemasok',Object.keys(data.suppliers).length],['SKU BIZ',(data.catalogue??[]).length],['Pesanan kiriman',data.orders.length]
   ]:data.floor==='director'?[
@@ -16,7 +16,11 @@ function updatePortalSummary(data,user){
   ]:data.floor==='seller'?[
     ['SKU toko',data.products.length],['Unit tersedia',data.products.reduce((s,p)=>s+p.units,0)],['Antrean',data.customers.length],['Hasil transaksi',data.results.length]
   ]:data.floor==='stock'?[
-    ['SKU gudang',data.inventory.length],['Unit tersedia',data.inventory.reduce((s,p)=>s+p.units,0)],['Penerimaan',data.receipts.length],['Barang rusak',data.receipts.reduce((s,p)=>s+(p.damaged_quantity??0),0)]
+    ['SKU gudang',data.inventory.length],['Stok tersedia saat ini',data.inventory.reduce((s,p)=>s+p.units,0)],
+    ['Kiriman sudah diperiksa',data.receipts.filter(p=>Number.isFinite(p.received_quantity)).length],
+    ['Unit masuk kumulatif',data.receipts.reduce((s,p)=>s+(p.received_quantity??0),0)],
+    ['Unit dalam perjalanan',data.receipts.filter(p=>p.status==='shipping').reduce((s,p)=>s+(p.quantity??0),0)],
+    ['Barang rusak',data.receipts.reduce((s,p)=>s+(p.damaged_quantity??0),0)]
   ]:data.floor==='finance'?[
     ['Kas',rupiah(data.finance.cash)],['Dana pengadaan',rupiah(data.finance.fund)],['Dana dicadangkan',rupiah(data.finance.reserved)],['Faktur',data.invoices.length]
   ]:[['Jadwal negosiasi',data.schedule?.length??0],['Putaran tercatat',data.rounds?.length??0]];

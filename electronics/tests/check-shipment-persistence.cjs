@@ -1,0 +1,20 @@
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
+const source=fs.readFileSync(path.join(__dirname,'../web/district-3d.mjs'),'utf8');
+const body=source.match(/return \{update\(state\)\{([\s\S]*?)\n  \},setZoom/)[1];
+let now=100,prepared=0,routes=0;
+const context=vm.createContext({scene:{userData:{}},applyDaylight(){},performance:{now:()=>now},
+  syncFleetRun(){},prepareShipping:event=>{prepared++;return event.shipments??[];},prepareRoutes(){routes++;},requestDraw(){}});
+vm.runInContext('let moveTime=-1,visitorTime=-1,lastEvent,lastStamp,lastShippingStamp,lastRouteStamp,shippingMotions=[]; function update(state){'+body+'}',context);
+const shipment={id:'opaque-1',vendor:'TechMart Inc.',route:{carrier:'JNE'}};
+const state={run_id:'one',calendar:{minute:600},shipments:[shipment],history:[{tick:1,role:'vendor',title:'Dikirim',shipment:'shipping'}]};
+context.update(state);assert.equal(prepared,1);
+now=200;context.update({...state,history:[{tick:2,role:'stock',title:'Menunggu kedatangan barang'}]});
+assert.equal(prepared,1,'A waiting event must retain the active shipment and animation start');
+assert.equal(vm.runInContext('shippingMotions.length',context),1);
+assert.equal(vm.runInContext('moveTime',context),100);
+now=300;context.update({...state,history:[{tick:3,role:'buyer',title:'Pelanggan datang'}]});
+assert.equal(prepared,1);assert.equal(vm.runInContext('visitorTime',context),300);
+context.update({...state,shipments:[],history:[{tick:4,role:'stock',title:'Diterima'}]});
+assert.equal(prepared,2);assert.equal(vm.runInContext('shippingMotions.length',context),0);
+assert.match(source,/time-started-index\*104/,'Each fleet journey retains its own time base');
+console.log('Checked active shipment persistence across waiting/retail events, independent journey timing, and removal after delivery.');

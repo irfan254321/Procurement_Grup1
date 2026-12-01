@@ -26,7 +26,7 @@ function renderFloorData(panel,data){
     panel.innerHTML='<div class="company-workspace-bar"><span class="workspace-badge">'+(data.online?'Operasional online':'Operasional offline')+'</span><button type="button" id="own-company-toggle">'+(data.online?'Tutup perusahaan':'Aktifkan perusahaan')+'</button></div>'+
       ((data.catalogue??[]).length?floorTable('Katalog & harga perusahaan',['Kategori','Merek','Model','Harga / unit','Ketentuan'],data.catalogue.map(p=>[p.category,p.brand,p.model,idr(p.unit_price_idr),p.price_basis])):'')+
       (data.supplier?floorTable('Persediaan perusahaan',['Produk','Unit'],Object.entries(data.supplier.stock??{}).map(([p,q])=>[ownProduct(p),q])):'')+
-      floorTable('Jadwal kiriman perusahaan',['PO','Produk','Unit','ETA','Status'],data.schedule.map(o=>[o.order_key??o.cycle,ownProduct(o.product),o.quantity,o.eta_day,o.gps_iot_status]))+
+      floorTable('Jadwal kiriman perusahaan',['PO','Produk','Unit','ETA','Status'],data.schedule.map(o=>[o.order_key??o.cycle,o.product_label??ownProduct(o.product),o.quantity??o.units,o.eta_day==null?'—':'Hari '+o.eta_day,o.gps_iot_status]))+
       floorTable('Riwayat perusahaan',['RFQ','Jenis','Giliran','Aksi'],data.rounds.map(r=>[r.cycle,r.kind,r.tick,r.action??r.shipment??'Penawaran']));
     panel.querySelector('#own-company-toggle').onclick=async event=>{
       const button=event.currentTarget;button.disabled=true;
@@ -70,7 +70,7 @@ function renderFloorData(panel,data){
         if(!panel.isConnected||sessionStorage.getItem('biz.floor.auth:procurement')!==JSON.stringify(session))return;
         analytics.innerHTML=floorTable('GS1 EPCIS',['EPC','Langkah','Disposisi','Sumber','Hari'],tower.epcis_events.map(e=>[e.epc_id,e.biz_step,e.disposition_code,e.source_system,e.day]))+
           floorTable('Anomali',['Kode','Subjek','Keparahan','Alasan'],tower.anomaly_alerts.map(e=>[e.code,e.subject,e.severity,e.reason]))+
-          floorTable('Vendor scorecard',['Vendor','OTD','Defect rate','Risiko posterior','Grade'],tower.scorecards.map(s=>[s.vendor,s.otd,s.defect_rate,s.posterior_risk,s.grade]))+
+          floorTable('Vendor scorecard',['Vendor','Tepat waktu (OTD)','Barang rusak','Risiko posterior','Grade'],tower.scorecards.map(s=>[s.vendor,...[s.otd,s.defect_rate,s.posterior_risk].map(v=>v==null?'—':percent(v)),s.grade]))+
           floorTable('Memori Agent Pengadaan',['Giliran','Subjek','Keputusan','Alasan'],memory.memory.map(m=>[m.tick,m.subject,m.decision,m.reason]));
       }catch(error){analytics.textContent=error.message;}
     };
@@ -82,45 +82,20 @@ function renderFloorData(panel,data){
   if(data.floor==='seller')panel.innerHTML=floorTable('Etalase',['Merek','Model / produk','Unit','Harga jual · termasuk PPN 11%'],data.products.map(p=>[p.brand??'—',p.model??p.display_name??p.name,p.units,idr(p.retail_idr)]))+
     floorTable('Antrean pelanggan',['Pelanggan','Produk','Unit'],data.customers.map(c=>[c.id,productLabel(c.product),c.quantity]))+
     floorTable('Hasil transaksi',['Pelanggan','Produk','Status'],data.results.map(c=>[c.id,productLabel(c.product),c.status]));
-  if(data.floor==='stock')panel.innerHTML=floorTable('Persediaan gudang',['Produk','Unit'],data.inventory.map(p=>[p.display_name??p.name,p.units]))+
-    floorTable('Penerimaan & karantina',['PO','Produk','Dipesan','Diterima','Rusak','Status'],data.receipts.map(o=>[o.id,o.product_label,o.quantity,o.received_quantity,o.damaged_quantity,o.status]));
+  if(data.floor==='stock')panel.innerHTML='<p class="workspace-empty">Stok tersedia adalah saldo saat ini setelah penjualan. Unit masuk kumulatif adalah total barang layak jual yang pernah diterima dalam sesi ini, termasuk yang kemudian terjual. PO dalam perjalanan belum menambah stok.</p>'+floorTable('Persediaan gudang',['Produk','Unit tersedia saat ini'],data.inventory.map(p=>[p.display_name??p.name,p.units]))+
+    floorTable('Status PO, penerimaan & karantina',['PO','Produk','Dipesan','Layak jual diterima','Rusak','Status'],data.receipts.map(o=>[o.id,o.product_label,o.quantity,o.received_quantity??'Belum diperiksa',o.damaged_quantity??'Belum diperiksa',({reserved:'PO terbit',packing:'Sedang dikemas',shipping:'Dalam perjalanan',inspected:'Sudah diperiksa',invoice_hold:'Faktur ditahan',corrected:'Faktur dikoreksi',paid:'Selesai · dibayar'}[o.status]??o.status)]));
   if(['seller','stock'].includes(data.floor))panel.innerHTML+=daily;
-  if(data.floor==='deal')panel.innerHTML=floorTable('Jadwal negosiasi',['RFQ','Mitra','Status'],data.schedule.map(s=>[s.cycle,s.partner,s.status]))+
+  if(data.floor==='deal')panel.innerHTML=floorTable('Jadwal negosiasi',['RFQ','Mitra','Tahap','Hari','Status'],data.schedule.map(s=>[s.cycle,s.partner,s.stage,s.day,s.state??s.status]))+
     floorTable('Putaran penawaran',['RFQ','Vendor','Putaran','Aksi','Harga','Alasan'],data.rounds.map(r=>[r.cycle,r.vendor,r.round,r.action,money(r.amount),r.reason]));
   if(data.floor==='finance'){
-    const previousEntry=panel.querySelector('#workspace-finance-action');
     const f=data.finance, b=f.balance_sheet, period=f.profit_report.periods.at(-1)??{};
-    panel.innerHTML=floorTable('Kas & anggaran',['Pos','Nilai'],[['Kas',money(f.cash)],['Dana pengadaan',money(f.fund)],['Dicadangkan',money(f.reserved)],['Laba kotor',money(period.gross_profit)],['Laba bersih',money(period.net_profit)]])+
+    panel.innerHTML=floorTable('Kas & anggaran',['Pos','Nilai'],[['Kas',money(f.cash)],['Dana pengadaan',money(f.fund)],['Dicadangkan',money(f.reserved)],['Laba kotor · bulan '+(period.month??'—'),money(period.gross_profit)],['Laba bersih · bulan '+(period.month??'—'),money(period.net_profit)]])+
       floorTable('Neraca',['Pos','Nilai'],[['Aset',money(b.total_assets)],['Liabilitas',money(b.total_liabilities)],['Ekuitas',money(b.equity)]])+
       floorTable('Faktur & pembayaran',['PO','Vendor','Tagihan','PPN','Status'],data.invoices.map(o=>[o.id,o.vendor,money(o.invoice),money(o.vat),o.status]))+
       floorTable('Pemeriksaan kelayakan',['RFQ','Produk','Tagihan','Kas / anggaran / margin'],(f.checks??[]).map(c=>[c.rfq,c.product,money(c.finance?.invoice),Object.entries(c.finance?.checks??{}).map(([k,v])=>k+': '+(v?'memenuhi':'kurang')).join(' · ')]))+
       floorTable('Laba rugi per periode',['Bulan','Pendapatan','HPP','Beban usaha','Laba bersih'],f.profit_report.periods.map(p=>[p.month,money(p.sales),money(p.cogs),money(p.operating_expenses),money(p.net_profit)]))+
       floorTable('Arus kas',['Bulan','Kas awal','Penerimaan pelanggan','Pembayaran pemasok','Beban usaha','Kas akhir'],(f.cash_flow?.periods??[]).map(p=>[p.month,money(p.opening_cash),money(p.customer_receipts),money(p.supplier_payments),money(p.operating_payments),money(p.closing_cash)]))+
-      (f.cash_flow?.legacy_categories_before_tick!=null?'<p class="workspace-empty" role="note">Kategori arus kas sebelum giliran '+esc(f.cash_flow.legacy_categories_before_tick)+' memakai pencatatan lama dan perlu rekonsiliasi. Saldo historis dipertahankan.</p>':'')+
-      '<section class="workspace-section"><h3>Pencatatan beban & pajak</h3><form id="workspace-finance-action" class="finance-entry"><label>Tindakan<select name="action"><option value="expense">Bayar beban usaha</option><option value="assessment">Catat tagihan pajak</option><option value="pay">Bayar pajak</option></select></label><label>Jenis<select name="kind"></select></label><label>Nominal rupiah<input name="amount" type="number" min="1" step="1" required></label><button type="submit" class="primary">Simpan pencatatan</button><p role="status"></p></form></section>';
-    const form=panel.querySelector('#workspace-finance-action');
-    if(previousEntry?.dataset.runId===String(data.run_id??'')){
-      form.replaceWith(previousEntry);
-    }else if(form){
-      form.dataset.runId=String(data.run_id??'');
-      const updateKinds=()=>{
-        const expense=form.elements.action.value==='expense';
-        const taxes={pbb:'PBB-P2',pph_badan:'PPh badan',pph21:'PPh 21',pph23:'PPh 23',meterai:'Bea meterai'};
-        const kinds=expense?{payroll:'Gaji',rent:'Sewa gudang',operations:'Operasional'}:form.elements.action.value==='pay'?{vat:'PPN',...taxes}:taxes;
-        form.elements.kind.innerHTML=Object.entries(kinds).map(([key,label])=>'<option value="'+key+'">'+label+'</option>').join('');
-        form.elements.amount.disabled=form.elements.action.value==='pay';form.elements.amount.required=!form.elements.amount.disabled;
-      };
-      form.elements.action.onchange=updateKinds;updateKinds();
-      form.onsubmit=async event=>{
-        event.preventDefault();const button=form.querySelector('[type="submit"]'),notice=form.querySelector('[role="status"]');if(button.disabled)return;button.disabled=true;
-        try{
-          const session=JSON.parse(sessionStorage.getItem('biz.floor.auth:finance')??'null');
-          const response=await fetch('/api/companies/biz/finance',{method:'POST',headers:{Authorization:'Bearer '+session?.token,'Content-Type':'application/json'},body:JSON.stringify({action:form.elements.action.value,kind:form.elements.kind.value,amount:Number(form.elements.amount.value)})});
-          const result=await response.json();if(!response.ok)throw new Error(result.error??'Pencatatan belum tersimpan.');
-          notice.textContent='Pencatatan tersimpan pada hari '+result.day+'.';form.elements.amount.value='';
-        }catch(error){notice.textContent=error.message;}finally{button.disabled=false;}
-      };
-    }
+      (f.cash_flow?.legacy_categories_before_tick!=null?'<p class="workspace-empty" role="note">Kategori arus kas sebelum giliran '+esc(f.cash_flow.legacy_categories_before_tick)+' memakai pencatatan lama dan perlu rekonsiliasi. Saldo historis dipertahankan.</p>':'');
   }
   floorSectionMenu(panel);
 }

@@ -10,6 +10,7 @@ from .availability import held_partner
 from .approval import refresh_expired
 from .turn_memory import TurnMemory
 from . import calendar
+from .fulfillment import schedule
 
 
 PHASES = {
@@ -45,6 +46,7 @@ def run_turn(w, mode, *, predict, model_name, migrate, memory=None):
         calendar.advance(w)
         calendar.arrivals(w,w.get("opening",mode))
     refresh_supply(w)
+    schedule(w)
     rng = Random(9821 + w["tick"])
     mode = w.get("mode", mode)
     opening = w.get("opening", mode)

@@ -34,7 +34,7 @@ Database baru memakai ID dan password awal demo yang sama dengan
 Enam akun BIZ memakai `biz12345`; perusahaan lain memakai pola masing-masing pada tabel.
 Atur `BIZ_INITIAL_PASSWORD_MODE=random` sebelum inisialisasi untuk memilih password
 acak per akun pada server. Pilihan mode hanya memengaruhi akun yang belum ada.
-Pengguna harus mengganti password awal sebelum membuka data privat.
+Password demo dapat langsung dipakai tanpa wajib diganti. Mode random tetap meminta penggantian saat login pertama.
 Password yang sudah diganti tidak ditimpa saat restart atau pembaruan dari GitHub.
 
 Simpan SQLite pada disk/volume persisten dan atur `BIZ_DATABASE_PATH` ke path absolutnya.
@@ -227,7 +227,7 @@ Gunakan papan di lantai atau `/biz/floors/<floor>/` (seller, stock, finance, pro
 
 Empat pemasok dan tiga ekspedisi masing-masing memakai satu akun perusahaan: `admin.cloudsoft`, `admin.furniworks`, `admin.quickdeliver`, `admin.techmart`, `admin.jne`, `admin.jt-cargo`, `admin.pos-logistik`. Akun/password/ID yang sudah ada dipertahankan. Akun tidak dapat membaca data, mengunci sesi, atau mengubah status perusahaan lain.
 
-Password awal baru tersedia di `data/akun-lokal.md`, wajib diganti saat login pertama. Password Direktur yang sudah diganti tetap berlaku. Dokumen lokal tidak mengikuti perubahan password dan tidak boleh diunggah. Sebelum migrasi dibuat backup `*.before-floor-accounts.bak`.
+Password demo sesuai `akun-lokal.md` dapat langsung dipakai tanpa wajib diganti; password acak wajib diganti saat login pertama. Password Direktur yang sudah diganti tetap berlaku. Dokumen lokal tidak mengikuti perubahan password dan tidak boleh diunggah. Sebelum migrasi dibuat backup `*.before-floor-accounts.bak`.
 
 Akun `simulator` hanya untuk Pengaturan simulasi (waktu, interval, giliran manual, reset), tanpa akses ke data privat bisnis. Membuka banyak tab tidak menambah giliran. `/api/world` mengirim keadaan visual, bukan persediaan numerik aktual. Data privat memakai `GET /api/companies/biz/floors/<floor>`; keputusan memakai POST `/api/companies/biz/procurement-plans`. Control Tower tersedia melalui Analitik Pengadaan; memori agen dibatasi menurut lantai.
 
@@ -283,7 +283,7 @@ Jalankan dari folder utama repositori:
 
 `list` menampilkan ID/hak akses tanpa password. `reset --all --mode demo` mengembalikan
 seluruh akun aktif ke pola demo; `--mode random` menghasilkan password awal acak.
-Reset mencadangkan SQLite, mencabut sesi target, mencatat audit, mewajibkan penggantian
+Reset mencadangkan SQLite, mencabut sesi target, mencatat audit; hanya mode random mewajibkan penggantian
 password, dan mengganti baris akun pada dokumen privat agar tidak ada password ganda.
 Transaksi, ID akun, dan hak akses tetap dipertahankan. Gunakan `--database PATH` sebelum
 subperintah bila menargetkan SQLite lain; default mengikuti `BIZ_DATABASE_PATH`.
@@ -296,7 +296,39 @@ Label staf pada interior memakai nama peran, seperti **Agent Kasir**, **Agent Pe
 
 ## Kalender, permintaan harian, dan empat metode prediksi
 
-Dunia baru menggunakan jam server: 10 menit simulasi per giliran, sehingga satu hari sekitar 4 menit 48 detik pada jeda normal 2 detik. BIZ Store melayani pukul 08.00–17.00. Hari tidak lagi bertambah karena antrean kosong atau melompat saat menerima PO. Pelanggan datang menurut jam/hari; antrean kedaluwarsa dan toko tutup dibedakan dari kekurangan stok. Status perusahaan offline tetap terpisah.
+Dunia menggunakan jam server dengan 10 menit simulasi per giliran. Pada kecepatan
+1×, siang 06.00–18.00 berlangsung 10 menit nyata dan malam 18.00–06.00 berlangsung
+30 detik nyata. Kecepatan 2× membagi dua durasi tersebut. BIZ Store tetap melayani
+pukul 08.00–17.00. Server menyesuaikan jeda antargiliran; perubahan hari, permintaan,
+dan ETA tetap memakai jam simulasi yang sama, termasuk setelah restart.
+
+PO yang sudah disetujui tetap diperiksa ulang, kemudian dapat diterbitkan saat
+kiriman lain sedang menunggu kedatangan atau perusahaan lain sedang tutup. Kasus
+pemenuhan disimpan dalam antrean persisten dan dilanjutkan saat siap, sehingga
+kiriman lama tidak mengunci semua rencana baru. Kebutuhan produk lain tetap dapat
+disusun menjadi RFQ dan usulan baru saat kiriman pertama menunggu ETA, meskipun
+belum ada persetujuan kedua. Stok, kapasitas, anggaran, dan
+keputusan Direktur tetap berlaku. Truk 3D berangkat dari terminal, menjemput di vendor,
+mengantar ke Gudang BIZ, membongkar, lalu kembali ke terminal dan disembunyikan.
+Pergantian log aktivitas tidak mengulang perjalanan; perjalanan visual yang selesai
+tidak diputar ulang setelah refresh pada sesi browser dan sesi simulasi yang sama.
+Animasi merupakan ilustrasi alur, sedangkan penerimaan aktual tetap mengikuti ETA
+dan pemeriksaan pada data simulasi. Beberapa kiriman pada jalur yang sama dianimasikan berurutan.
+Urutan penerimaan memakai ETA aktual setelah penundaan disimulasikan. Kiriman yang
+sudah tiba tidak menunggu truk lain yang terlambat, termasuk pada antrean simpanan lama;
+tanggal janji awal tetap disimpan untuk evaluasi keterlambatan.
+
+Panel SVG di pojok kanan atas peta menampilkan negosiasi, perbandingan tiga ekspedisi,
+pengemasan, pengiriman, dan pemeriksaan. Peta juga memiliki lima mobil lalu lintas.
+Ruang L5 menampilkan perwakilan vendor aktif dengan seragam perusahaan dan popup tugas.
+API publik hanya memberikan identitas pemeran dan status visual; harga tawaran,
+kuantitas internal, dan prediksi tetap berada di API privat sesuai akun. Animasi
+negosiasi berhenti di luar jam kantor; pelacakan kiriman tetap dapat terlihat.
+
+Direktur melihat status penerbitan PO/pengemasan/pengiriman/pemeriksaan faktur
+beserta ETA agregat tanpa memperoleh alokasi/rute pemasok. Dunia yang dijeda
+ditandai pada panel Direktur. Pelanggan datang menurut jam/hari; antrean kedaluwarsa
+dan toko tutup dibedakan dari kekurangan stok. Status perusahaan offline tetap terpisah.
 
 Empat jenis algoritme aktif: Gradient Boosting Regressor (prakiraan permintaan), Logistic Regression terpisah (terlambat/rusak), KNN (respons tawaran), SVM (prioritas pemasok). Model utama klasifikasi lama dipilih dari empat jenis tersebut per agen berdasarkan validasi, tanpa kewajiban berbeda. Perhitungan kas, stok fisik, optimasi alokasi, dan keputusan Direktur tetap mengikuti batas bisnis. CatBoost SCMS dipertahankan sebagai benchmark historis; skenario kalender menggunakan jadwal sumber sebagai acuan dan Logistic Regression untuk skor risiko.
 

@@ -1,4 +1,4 @@
-// Browser regressions against an isolated QA server. Finance POSTs are mocked.
+// Browser regressions against an isolated QA server; finance reporting is read-only.
 // PLAYWRIGHT_MODULE, BROWSER_EXECUTABLE, BIZ_TEST_URL, BIZ_TEST_PASSWORD are configurable.
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE??'playwright-core');
 const assert=require('node:assert/strict');
@@ -8,7 +8,7 @@ async function login(page,username){
   await page.goto(base+'/biz/',{waitUntil:'networkidle'});
   await page.locator('[data-login-open]').click();
   await page.locator('#site-login-form [name=username]').fill(username);
-  await page.locator('#site-login-form [name=password]').fill(process.env.BIZ_TEST_PASSWORD??'qa-local-20261130');
+  await page.locator('#site-login-form [name=password]').fill(process.env.BIZ_TEST_PASSWORD??'biz12345');
   await page.locator('#site-login-form [type=submit]').click();
   await page.locator('#portal-account').waitFor({state:'visible'});
 }
@@ -34,34 +34,13 @@ async function login(page,username){
       await route.fulfill({response,json:{...data,tick:++tick,run_id:run}});
     });
     await page.evaluate(()=>openFloorWorkspace.refresh());
-    await page.getByRole('button',{name:'Pencatatan beban & pajak',exact:true}).click();
-    const form=page.locator('#workspace-finance-action');
-    await form.locator('[name=action]').selectOption('assessment');
-    assert.equal(await form.locator('[name=kind] option[value=vat]').count(),0,'VAT assessment is automatic');
-    assert.equal(await form.locator('[name=kind]').inputValue(),'pbb');
-    await form.locator('[name=kind]').selectOption('pph23');
-    await form.locator('[name=amount]').fill('1250000');
-    await page.evaluate(()=>window.qaEntry=document.querySelector('#workspace-finance-action'));
-    await page.locator('#portal-title').click();
+    assert.equal(await page.locator('#workspace-finance-action').count(),0);
+    assert.equal(await page.getByRole('button',{name:'Pencatatan beban & pajak',exact:true}).count(),0);
+    await page.getByRole('button',{name:'Faktur & pembayaran',exact:true}).click();
+    assert.match(await page.locator('#portal-body').innerText(),/PPN/,'Vendor invoice tax remains visible');
     for(let i=0;i<3;i++)await page.evaluate(()=>openFloorWorkspace.refresh());
-    assert.equal(await form.locator('[name=action]').inputValue(),'assessment');
-    assert.equal(await form.locator('[name=kind]').inputValue(),'pph23');
-    assert.equal(await form.locator('[name=amount]').inputValue(),'1250000');
-    assert.equal(await form.evaluate(node=>node===window.qaEntry),true,'Polling must retain the existing finance form');
-    await page.route('**/api/companies/biz/finance',async route=>{
-      assert.equal(route.request().method(),'POST');payload=route.request().postDataJSON();
-      await new Promise(resolve=>setTimeout(resolve,450));
-      await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({day:5})});
-    });
-    await form.locator('[type=submit]').click();
-    await page.evaluate(()=>openFloorWorkspace.refresh());
-    await form.locator('[role=status]').filter({hasText:'Pencatatan tersimpan'}).waitFor();
-    assert.deepEqual(payload,{action:'assessment',kind:'pph23',amount:1250000});
-    await page.locator('#portal-title').click();await page.evaluate(()=>openFloorWorkspace.refresh());
-    assert.match(await form.locator('[role=status]').innerText(),/tersimpan/);
+    assert.match(await page.locator('#portal-body').innerText(),/PPN/);
     run='qa-new-run';await page.evaluate(()=>openFloorWorkspace.refresh());
-    assert.equal(await form.locator('[name=action]').inputValue(),'expense');
-    assert.equal(await form.locator('[name=amount]').inputValue(),'');
     expired=true;await page.evaluate(()=>openFloorWorkspace.refresh());
     await page.locator('#portal-locked').waitFor({state:'visible'});
     assert.equal(await page.locator('#workspace-finance-action').count(),0);
@@ -102,7 +81,7 @@ async function login(page,username){
     }
     await landing.close();
     assert.deepEqual(errors,[]);
-    console.log('Passed finance polling/submission/reset/expiry, director evidence on desktop/mobile, and QuickDeliver at six widths. All finance writes mocked.');
+    console.log('Passed finance reports with vendor VAT retained and no BIZ manual tax entry, polling/reset/expiry, director evidence and responsive layouts.');
   }catch(error){
     if(debugPage&&!debugPage.isClosed())console.error(await debugPage.evaluate(()=>({
       menu:document.querySelector('#portal-menu')?.innerHTML,

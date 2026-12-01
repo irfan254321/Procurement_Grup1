@@ -3,6 +3,7 @@ const procurementDecisionLabels={
   feasible:'Lolos Keuangan · menunggu manusia',queued:'Disetujui · menunggu penerbitan',
   review:'Dalam pemeriksaan',approved:'Disetujui',held:'Ditahan',no_offer:'Tidak ada penawaran yang layak',
 };
+const forecastUnits=value=>value==null?'—':Number(value).toLocaleString('id-ID',{maximumFractionDigits:2});
 
 function renderProcurementPlans(container,data,decide){
   const previous=container.dataset.planRun===data.run_id?container.querySelector('select')?.value:null;
@@ -41,7 +42,7 @@ function renderProcurementPlans(container,data,decide){
     if(dataset){
       const evidence=document.createElement('p');
       evidence.textContent=dataset.source+' · '+dataset.observation_days+' hari pengamatan · '+dataset.method+
-        ' · Prakiraan 3 hari '+dataset.forecast.forecast_3_days+' unit · ROP '+dataset.forecast.dynamic_rop+
+        ' · Prakiraan 3 hari '+forecastUnits(dataset.forecast.forecast_3_days)+' unit · ROP '+dataset.forecast.dynamic_rop+
         ' · Stok '+dataset.stock+' · Dalam pengiriman '+dataset.incoming+
         ' · Unit diminta '+(dataset.requested??0)+' · Terjual '+(dataset.sold??0)+
         ' · Gagal karena stok '+(dataset.unfilled??0);
@@ -128,7 +129,7 @@ function procurementPlanTables(plan){
   ];
   if(need?.dataset){
     const d=need.dataset,f=d.forecast??{};
-    needRows.push(['Sumber permintaan',d.source],['Hari pengamatan',d.observation_days],['Metode prakiraan',f.method??d.method],['Prakiraan 3 hari',f.forecast_3_days],['Safety stock',f.safety_stock],['ROP dinamis',f.dynamic_rop],['PO belum diterima',d.incoming],['Rekomendasi unit',d.recommended_units]);
+    needRows.push(['Sumber permintaan',d.source],['Hari pengamatan',d.observation_days],['Metode prakiraan',f.method??d.method],['Prakiraan 3 hari',forecastUnits(f.forecast_3_days)],['Safety stock',f.safety_stock],['ROP dinamis',f.dynamic_rop],['PO belum diterima',d.incoming],['Rekomendasi unit',d.recommended_units]);
   }
   const financeRows=finance?[
     ['Dasar perhitungan',finance.source==='allocation'?'Penyaringan dana saat alokasi':'Pemeriksaan Agent Keuangan'],

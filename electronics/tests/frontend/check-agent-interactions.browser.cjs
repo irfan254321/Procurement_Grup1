@@ -83,6 +83,6 @@ async function checkRooms(browser,webgl){
     ...(process.env.BROWSER_EXECUTABLE?{executablePath:process.env.BROWSER_EXECUTABLE}:{}),
     args:['--use-angle=swiftshader','--enable-unsafe-swiftshader'],
   });
-  try{await checkRooms(browser,true);await checkRooms(browser,false);}
+  try{if(process.env.BIZ_QA_RENDERER!=='fallback')await checkRooms(browser,true);if(process.env.BIZ_QA_RENDERER!=='webgl')await checkRooms(browser,false);}
   finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

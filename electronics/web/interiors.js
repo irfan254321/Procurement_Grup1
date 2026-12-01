@@ -137,7 +137,7 @@ function showRoomAgentTasks(id){
   if(!duties&&id==='visitor')duties=roomDuties.vendor[0];
   $('agent-task-kicker').textContent=human?'KEPUTUSAN MANUSIA':'TUGAS & TANGGUNG JAWAB AGEN';
   $('agent-task-title').textContent=title;
-  $('agent-task-company').textContent=(vendors[roomKey]||carriers[roomKey]?roomKey:'PT. Biz Indonesia Market')+' · '+floorRooms[roomRole].title;
+  $('agent-task-company').textContent=(person.company??(vendors[roomKey]||carriers[roomKey]?roomKey:'PT. Biz Indonesia Market'))+' · '+floorRooms[roomRole].title;
   $('agent-task-content').innerHTML='<p class="agent-task-purpose">'+esc(person.task)+'</p><ol>'+ (duties??[person.task]).map(task=>'<li>'+esc(task)+'</li>').join('')+'</ol>'+(human?'<p class="agent-human-note">Direktur adalah pengguna manusia yang memberikan keputusan akhir.</p>':'');
   $('agent-task-close').onclick=()=>dialog.close?.();
   if(!dialog.open)dialog.showModal?.();
@@ -166,6 +166,10 @@ function roomPinText(person,role){
     task:person.jobMotion?.kind!=='idle'&&role!=='seller'?person.jobMotion?.label:'',customer,
   };
 }
+
+window.addEventListener?.('resize',()=>{
+  if(!room3D&&roomKey){sceneSignature='';renderInterior();}
+});
 
 function syncRoomPins(container,people,role,position=false){
   const pins=new Map([...container.querySelectorAll('[data-person]')].map(pin=>[pin.dataset.person,pin]));
@@ -263,6 +267,9 @@ function recentStoreReceipt(state){
 
 function floorJobs(role,event,live,state){
   const {products}=state;
+  if(role==='deal'&&state.negotiation){
+    return roomJobs(role,{...event,meeting:state.negotiation},!roomOfficeClosed(state.calendar),products);
+  }
   if(role!=='seller')return roomJobs(role,event,live,products);
   const jobs=roomJobs('seller',null,false,products);
   const reception=roomJobs('buyer',event,live&&event?.role==='buyer',products);
@@ -307,9 +314,12 @@ function roomPeople(role, room, state, currentEvent, roomIdentity=role) {
         task:'Membantu pelanggan memilih model di booth.',x:7.6,y:11.02},
     );
   }
-  if(role==='deal' && currentEvent?.meeting)staff.push({
-    ...appearance(seed+staff.length),
-    id:'visitor',name:currentEvent.meeting.vendor,job:'Agent Perwakilan Vendor',
+  const negotiation=Object.hasOwn(state,'negotiation')?state.negotiation:currentEvent?.meeting;
+  if(role==='deal' && negotiation?.vendor)staff.push({
+    ...appearance([...negotiation.vendor].reduce((sum,letter)=>sum+letter.charCodeAt(0),staff.length)),
+    id:'visitor',name:'Agent Vendor · '+negotiation.vendor,job:'Agent Perwakilan Vendor',
+    role:'vendor',uniform:vendors[negotiation.vendor]?.color??'#476f81',company:negotiation.vendor,
+    duties:roomDuties.vendor[0],
     task:'Membahas tawaran pengadaan dengan PT. Biz Indonesia Market.',
     x:6.7,y:2.6,live:true,
   });
@@ -416,7 +426,8 @@ function drawRoom(room,role,people){
         const accent=colors[index];
         const [labelX,labelY]=roomPoint(booth.x,booth.z,48);
         let display=roomBox(x,y,3.2,1.25,23,'#f4e8ca',accent,'#465765');
-        for(const offset of [.32,1.31,2.31])display+=roomBox(x+offset,y+.35,.55,.5,8,'#bcced0','#455d72','#293f4d',23);
+        const variants=world.products.filter(product=>productCategory(product)===booth.category);
+        for(const [slot,offset] of [.32,1.31,2.31].entries())if(variants[slot]?.units>0)display+=roomBox(x+offset,y+.35,.55,.5,8,'#bcced0','#455d72','#293f4d',23);
         return '<g class="fallback-booth-select" data-booth-label="'+esc(booth.category)+'" role="button" tabindex="0" aria-label="Lihat produk booth '+esc(booth.category)+'">'+display+'<text x="'+labelX+'" y="'+labelY+'" text-anchor="middle" fill="#19383b" font-weight="700" font-size="13">'+esc(booth.name)+'</text></g>';
       });
     }
@@ -512,7 +523,7 @@ function renderInterior() {
   const {staff,customers}=roomPeople(role,room,world,event,roomKey);
   const offline=!!(vendor||carrier)&&!companyOnline(roomKey);
   const officeClosed=roomOfficeClosed(world.calendar);
-  const onDuty=!offline&&!officeClosed&&!!liveEvent&&belongs(liveEvent);
+  const onDuty=!offline&&!officeClosed&&((role==='deal'&&!!world.negotiation)||!!liveEvent&&belongs(liveEvent));
   const jobs=floorJobs(role,event,onDuty,world);
   const meeting=officeClosed?null:showProcurementMeeting(role,world);
   if(meeting)applyProcurementMeeting(staff,jobs,meeting);
@@ -534,14 +545,14 @@ function renderInterior() {
   const action=roomAction(role==='seller'&&event?event.role:role,event);
   const moveCustomers=!!liveEvent&&(onDuty||world.phase==='seller'&&role==='seller');
   const stockState=['buyer','seller','stock'].includes(role)?world.products.map(p=>p.units):null;
-  const signature=JSON.stringify([roomKey,offline,world.calendar?.minute,onDuty?liveEvent.tick:null,
-    roster.map(p=>[p.id,p.job,p.jobMotion]),stockState,selectedBooth,meeting?.key]);
+  const signature=JSON.stringify([roomKey,offline,world.calendar?.minute,onDuty?liveEvent?.tick:null,
+    roster.map(p=>[p.id,p.name,p.company,p.uniform,p.variant,p.gender,p.job,p.jobMotion]),stockState,selectedBooth,meeting?.key]);
   const focused=document.activeElement;
   const focusContainer=focused?.closest('#floor-drawing,#floor-roster');
   const rosterScroll=$('floor-roster').scrollTop;
   if(signature!==sceneSignature){
     sceneSignature=signature;
-    renderRoomDrawing(room,role,roster,moveCustomers,meeting?.key??(onDuty?event.tick:null),meeting?.replay);
+    renderRoomDrawing(room,role,roster,moveCustomers,meeting?.key??(onDuty?event?.tick??world.tick:null),meeting?.replay);
     if(meeting?.replay)procurementMeeting.replay=false;
   }
   const activity=$('floor-activity');
@@ -700,6 +711,24 @@ function renderRoomDrawing(room,role,people,moveCustomers,activityKey,replay){
       art.outerHTML=drawRoom(room,roomStyle,present);
       syncRoomPins(drawing,present,role,true);
     }else drawing.innerHTML=drawRoom(room,roomStyle,present)+(present.length?names:'');
+    function separateFallbackPins(){
+    const occupied=[];
+    const width=drawing.clientWidth,height=drawing.clientHeight;
+    if(width&&height)for(const label of drawing.querySelectorAll('[data-person]')){
+      const w=label.offsetWidth,h=label.offsetHeight;
+      const x=parseFloat(label.style.left)*width/100;
+      let bottom=parseFloat(label.style.top)*height/100;
+      for(let attempt=0;attempt<people.length;attempt++){
+        const overlap=occupied.find(rect=>x+w/2>rect.left-4&&x-w/2<rect.right+4&&bottom>rect.top-4&&bottom-h<rect.bottom+4);
+        if(!overlap)break;
+        bottom=overlap.top-5;
+      }
+      label.style.top=bottom/height*100+'%';
+      occupied.push({left:x-w/2,right:x+w/2,top:bottom-h,bottom});
+    }
+    }
+    separateFallbackPins();
+    window.requestAnimationFrame?.(separateFallbackPins);
     const pin=planPin();
     if(pin){
       const [x,y]=roomPoint(planBoardX,planBoardZ,56);

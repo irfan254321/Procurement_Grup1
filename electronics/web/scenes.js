@@ -1,9 +1,21 @@
 
+function liveSceneEvent(state,latest=state.history?.[0]){
+    const officeOpen=!state.calendar||(state.calendar.minute>=480&&state.calendar.minute<1020);
+    if(officeOpen&&state.negotiation)return {meeting:state.negotiation};
+    const relevant=event=>(officeOpen&&event?.meeting)||event?.carrier_quote||event?.inspection||event?.shipment;
+    const recent=(state.history??[]).find(event=>state.tick-event.tick<=2&&relevant(event));
+    if(relevant(latest)&&state.tick-latest.tick<=2)return latest;
+    if(recent)return recent;
+    if(state.shipments?.length)return {shipment:'shipping',vendor:state.shipments[0].vendor,shipments:state.shipments};
+    return null;
+}
+
 function inspectionCounts({ordered, accepted, damaged}) {
+    const units=(value,fallback)=>Number.isFinite(value)?esc(value)+' unit':fallback;
     return `<dl class="inspection-counts">
-      <div><dt>Dipesan</dt><dd>${esc(ordered)} unit</dd></div>
-      <div><dt>Layak jual</dt><dd>${esc(accepted)} unit</dd></div>
-      <div${damaged ? ' class="inspection-damaged"' : ''}><dt>Rusak</dt><dd>${esc(damaged)} unit</dd></div>
+      <div><dt>Dipesan</dt><dd>${units(ordered,'Rincian internal')}</dd></div>
+      <div><dt>Layak jual</dt><dd>${units(accepted,'Dicatat gudang')}</dd></div>
+      <div${damaged ? ' class="inspection-damaged"' : ''}><dt>Rusak</dt><dd>${typeof damaged==='boolean'?(damaged?'Ada kerusakan':'Tidak terdeteksi'):units(damaged,'Diperiksa')}</dd></div>
     </dl>`;
 }
 
@@ -11,7 +23,7 @@ function inspectionScene(event) {
     const {product, vendor} = event.inspection;
     return `<section class="ship-scene inspection-scene" aria-label="${esc(event.title)}" aria-live="polite">
       <div class="ship-caption">
-      <strong>${esc(event.title)} · ${esc(productLabel(product))}</strong>
+      <strong>${esc(event.title)}${product?' · '+esc(productLabel(product)):''}</strong>
         <span>${esc(vendor)}</span>
       </div>
       ${inspectionCounts(event.inspection)}
@@ -24,7 +36,7 @@ function shippingScene(stage, vendor, inspectionEvent) {
         request: ['Permintaan dicatat', 'Tim pengadaan menyiapkan kebutuhan dan anggaran.'],
         negotiation: ['Penawaran dipertukarkan', 'Pembeli dan vendor mencocokkan harga, margin, dan syarat pembayaran.'],
         packing: ['Pesanan disiapkan', 'Simulasi: gudang vendor mengemas barang untuk pengiriman.'],
-        shipping: ['Barang dalam perjalanan', 'Simulasi: truk berangkat dari gudang vendor menuju titik penerimaan.'],
+        shipping: ['Barang dalam perjalanan', 'Terminal ekspedisi → jemput di vendor → Gudang BIZ.'],
         delivered: ['Barang tiba', 'Simulasi: barang masuk ke area penerimaan untuk diperiksa.'],
         blocked: ['Pesanan ditahan', 'Belum ada kesepakatan yang layak; pengiriman tidak dimulai.'],
     };
@@ -32,8 +44,9 @@ function shippingScene(stage, vendor, inspectionEvent) {
     const [title, detail] = inspectionEvent ? [inspectionEvent.title, inspectionEvent.detail] : titles[stage];
     const activities = ['request', 'negotiation', 'packing', 'shipping', 'delivered'];
     const names = ['Permintaan', 'Negosiasi', 'Pengemasan', 'Pengiriman', 'Penerimaan'];
+    const compactNames = ['Minta', 'Tawar', 'Kemas', 'Kirim', 'Terima'];
     const index = stage === 'blocked' ? 1 : activities.indexOf(stage);
-    const steps = names.map((name, i) => `<li class="${i < index ? 'done' : i === index ? 'current' : ''}"${i === index ? ' aria-current="step"' : ''}><span>${i < index ? '✓' : i + 1}</span>${name}</li>`).join('');
+    const steps = names.map((name, i) => `<li class="${i < index ? 'done' : i === index ? 'current' : ''}" aria-label="${name}"${i === index ? ' aria-current="step"' : ''}><span class="ship-step-number">${i < index ? '✓' : i + 1}</span><span class="ship-step-name">${name}</span><small class="ship-step-short" aria-hidden="true">${compactNames[i]}</small></li>`).join('');
     const parcel = (x, y) => `<g transform="translate(${x} ${y})"><rect width="32" height="26" rx="3" fill="#f6bf75" stroke="#925c2d" stroke-width="2"/><path d="M15 0v10h8V0M8 18h8" fill="none" stroke="#925c2d" stroke-width="2"/></g>`;
     const spoke = (x) => `<g class="ship-wheel" style="transform-origin:${x}px 251px"><circle cx="${x}" cy="251" r="13" fill="#172743"/><circle cx="${x}" cy="251" r="7" fill="#c8d8ea"/><path d="M${x} 244v14m-7-7h14" stroke="#617895" stroke-width="2"/></g>`;
     const truck = ['packing','shipping','delivered'].includes(stage) ? `<g class="ship-truck"><ellipse cx="335" cy="266" rx="100" ry="5" fill="#15223a" opacity=".2"/><path d="M249 239h178v10H249z" fill="#243650"/><rect x="244" y="175" width="127" height="66" rx="7" fill="#fff" stroke="#b2c8e3" stroke-width="2"/><path d="M372 202h33l22 23v17h-55z" fill="#156ee2"/><path d="M382 208h20l13 15h-33z" fill="#d5efff"/><path d="M255 220h108v14H255z" fill="#d9eaff"/><text x="256" y="211" class="ship-truck-text">BIZ LOGISTIK</text><path d="M417 232h10v7h-10z" fill="#ffd77b"/>${spoke(274)}${spoke(395)}</g>` : '';
@@ -67,7 +80,7 @@ function shippingScene(stage, vendor, inspectionEvent) {
 function negotiationScene({company,vendor,event,round,vendorPosition,vendorTotal,blocked}) {
     const buyer=event?.speaker==='buyer', active=event?.speaker==='buyer'||event?.speaker==='vendor';
     const actor=buyer?company:vendor, label={opening:'Penawaran awal',counter:'Tawar balik',accept:'Setuju',reject:'Tolak'};
-    const title=!event?'Persiapan':round===0?'Pembukaan':`Putaran ${round}`;
+    const title=!event?'Persiapan':round===0?'Pembukaan':Number.isFinite(round)?`Putaran ${round}`:'Negosiasi aktif';
     const person=(x,flip,skin,jacket,hair,speaking)=>`<g transform="translate(${x} 0) scale(${flip} 1)">
       <path d="M-29 182v-25q0-15 15-15h26q13 0 13 14v26" fill="#b3c7df" stroke="#849dbd" stroke-width="3"/>
       <path d="M-21 182v-24q0-22 19-25h15q20 5 20 24v25" fill="${jacket}"/>
@@ -80,7 +93,7 @@ function negotiationScene({company,vendor,event,round,vendorPosition,vendorTotal
       ${speaking?'<path class="meeting-voice" d="M39 103l9-3m-8 10h11m-12 6 9 4" stroke="#2874d6" stroke-width="2.5" stroke-linecap="round"/>':''}
       </g>`;
     return `<section class="meeting" aria-label="Simulasi negosiasi ${esc(company)} dengan ${esc(vendor)}">
-      <div class="meeting-heading"><div><small>MEJA NEGOSIASI · VENDOR ${esc(vendorPosition)}/${esc(vendorTotal)}</small><strong>${esc(company)} <span aria-hidden="true">↔</span> ${esc(vendor)}</strong></div><span class="meeting-chip">${esc(title)}</span></div>
+      <div class="meeting-heading"><div><small>MEJA NEGOSIASI${Number.isFinite(vendorPosition)&&Number.isFinite(vendorTotal)?' · VENDOR '+esc(vendorPosition)+'/'+esc(vendorTotal):''}</small><strong>${esc(company)} <span aria-hidden="true">↔</span> ${esc(vendor)}</strong></div><span class="meeting-chip">${esc(title)}</span></div>
       <div class="meeting-room"><svg viewBox="0 0 620 205" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
       <rect width="620" height="205" fill="#e9f2ff"/><path d="M0 153h620v52H0z" fill="#d4e3f4"/>
       <rect x="349" y="24" width="207" height="98" rx="7" fill="#c4d5ec"/><rect x="357" y="32" width="191" height="82" rx="2" fill="#e6f6ff"/>
@@ -96,11 +109,18 @@ function negotiationScene({company,vendor,event,round,vendorPosition,vendorTotal
       <path d="M277 171l9-8h42l8 8z" fill="#f8fbff" stroke="#abc0dd"/><path d="M289 166h27m-30 3h27" stroke="#8aa7c9"/>
       </svg></div>
       <div class="meeting-parties"><span class="${active&&buyer?'meeting-speaking':''}"><small>Pembeli</small>${esc(company)}</span><span class="${active&&!buyer?'meeting-speaking':''}"><small>Vendor</small>${esc(vendor)}</span></div>
-      ${event?`<div class="meeting-message ${buyer?'meeting-from-buyer':'meeting-from-vendor'}" role="status"><small>${esc(actor)} · ${esc(label[event.action]??event.action)}</small><strong>${event.amount==null?'Penawaran internal':esc(rupiah(event.amount))+' <span>per unit</span>'}</strong><p>${esc(event.reason)}</p></div>`:`<div class="meeting-message meeting-intro" role="status"><strong>${blocked?'Tidak lanjut ke tawar-menawar':'Negosiasi akan dimulai'}</strong><p>${blocked?'Syarat awal belum terpenuhi.':`Tim ${esc(company)} bertemu dengan ${esc(vendor)} untuk membahas penawaran pengadaan.`}</p></div>`}
+      ${event?`<div class="meeting-message ${buyer?'meeting-from-buyer':'meeting-from-vendor'}" role="status"><small>${esc(actor)}${event.action?' · '+esc(label[event.action]??event.action):''}</small><strong>${event.amount==null?'Penawaran internal':esc(rupiah(event.amount))+' <span>per unit</span>'}</strong><p>${esc(event.reason??'Rincian tawaran tersedia di ruang kerja perusahaan.')}</p></div>`:`<div class="meeting-message meeting-intro" role="status"><strong>${blocked?'Tidak lanjut ke tawar-menawar':'Negosiasi akan dimulai'}</strong><p>${blocked?'Syarat awal belum terpenuhi.':`Tim ${esc(company)} bertemu dengan ${esc(vendor)} untuk membahas penawaran pengadaan.`}</p></div>`}
       </section>`;
 }
 
-function carrierQuoteScene(quote){
+function carrierNegotiationScene(quote){
+  const selected=new Set((quote.orders??[]).map(order=>order.selected_carrier));
+  const person=(x,y,color)=>'<g transform="translate('+x+' '+y+')"><circle cy="-15" r="13" fill="#d8a482"/><path d="M-19 27v-14q0-17 19-17t19 17v14" fill="'+color+'"/><path d="M-4 2l4 18 4-18" fill="#fff8e9"/><path d="M-19 16l-13 9m51-9 13 9" stroke="'+color+'" stroke-width="9" stroke-linecap="round"/></g>';
+  const carriers=[['JNE','#315b98'],['J&T Cargo','#9f343b'],['Pos Logistik Indonesia','#c57a30']];
+  const illustration='<svg class="carrier-negotiation-art" viewBox="0 0 620 250" aria-label="Agent Vendor berunding dengan JNE, J&T Cargo, dan Pos Logistik Indonesia" role="img"><rect width="620" height="250" fill="#edf3ec"/>'+person(82,116,'#365e52')+'<text x="82" y="177" text-anchor="middle">Agent Vendor</text>'+carriers.map(([name,color],i)=>{
+    const y=40+i*80,winner=selected.has(name);
+    return '<path class="carrier-data-path'+(winner?' selected':'')+'" d="M125 130C235 130 265 '+y+' 390 '+y+'" stroke="'+color+'" fill="none" stroke-width="'+(winner?4:2)+'"/>'+person(432,y,color)+'<text x="474" y="'+(y+6)+'">'+esc(name==='Pos Logistik Indonesia'?'Pos Logistik':name)+'</text>';
+  }).join('')+'</svg>';
   const batches=(quote.orders??[]).map(order=>{
     const byCarrier=new Map();
     for(const option of order.options??[]){
@@ -111,13 +131,15 @@ function carrierQuoteScene(quote){
       ))byCarrier.set(option.carrier,option);
     }
     const rows=[...byCarrier.values()].map(option=>'<li'+(option.selected?' class="quote-winner"':'')+'>'+
-      '<span><strong>'+esc(option.carrier)+'</strong><small>'+esc(option.name)+' · '+esc(option.lead_days)+' hari</small></span>'+
-      '<span><strong>'+esc(rupiah(option.freight))+'</strong><small>'+
+      '<span><strong>'+esc(option.carrier)+'</strong><small>'+esc(option.name??'Layanan ekspedisi')+(Number.isFinite(option.lead_days)?' · '+esc(option.lead_days)+' hari':'')+'</small></span>'+
+      '<span><strong>'+(Number.isFinite(option.freight)?esc(rupiah(option.freight)):'Tarif internal')+'</strong><small>'+
       (option.selected?'Terpilih':option.eligible?'Memenuhi syarat':'Di luar batas')+'</small></span></li>').join('');
-    return '<div class="quote-batch"><h4>'+esc(order.vendor)+' · '+esc(order.quantity)+' unit</h4><ul>'+rows+'</ul></div>';
+    return '<div class="quote-batch"><h4>'+esc(order.vendor)+(Number.isFinite(order.quantity)?' · '+esc(order.quantity)+' unit':'')+'</h4><ul>'+rows+'</ul></div>';
   }).join('');
   return '<section class="carrier-quote-scene" aria-label="Penawaran ekspedisi"><div class="quote-title">'+
-    '<strong>Penawaran 3 ekspedisi</strong><small>'+esc(productLabel(quote.product))+' · '+esc(quote.quantity)+
-    ' unit · tenggat '+esc(quote.deadline_days)+' hari</small></div>'+batches+'</section>';
+    '<strong>Penawaran 3 ekspedisi</strong><small>'+esc(productLabel(quote.product))+(Number.isFinite(quote.quantity)?' · '+esc(quote.quantity)+' unit':'')+
+    (Number.isFinite(quote.deadline_days)?' · tenggat '+esc(quote.deadline_days)+' hari':'')+'</small></div>'+illustration+batches+'</section>';
 }
+
+function carrierQuoteScene(quote){return carrierNegotiationScene(quote);}
 

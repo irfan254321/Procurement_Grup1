@@ -75,7 +75,7 @@ class DirectorHTTPTests(unittest.TestCase):
 
     def test_initial_password_and_reset_identity(self):
         token = self.login('direktur.biz',change=False)
-        self.assertEqual(self.request('/api/companies/biz/director',token=token)[0],403)
+        self.assertEqual(self.request('/api/companies/biz/director',token=token)[0],200)
         sim = self.simulator()
         before = self.request('/api/world')[1]['run_id']
         after = self.request('/api/reset/stock',{},token=sim)[1]['run_id']

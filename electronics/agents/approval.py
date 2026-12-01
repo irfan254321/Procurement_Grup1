@@ -10,6 +10,14 @@ from .availability import online
 OPEN = {"pending", "approved", "stale"}
 
 
+def preserve_deadline(case):
+    """Repair an uncommitted legacy revision without changing issued POs."""
+    previous = case.get('previous_deadline_day')
+    if previous is not None and case.get('deadline_day', previous) > previous:
+        case['deadline_day'] = previous
+        case['deadline_days'] = max(0, previous-case.get('planning_day', 0))
+
+
 def refresh_expired(world):
     """Retire an unusable proposal, never its deadline or human authorization.
 
@@ -19,6 +27,8 @@ def refresh_expired(world):
     """
     refreshed = []
     for draft in world.get('procurement_drafts', {}).values():
+        if draft['state'] in OPEN:
+            preserve_deadline(draft['case'])
         if draft['state'] not in {'pending', 'stale'}:
             continue
         case = draft['case']
@@ -41,7 +51,7 @@ def refresh_expired(world):
         world.setdefault('approval_audit_outbox', []).append(dict(rfq=draft['rfq'], revision=draft['revision'], **event))
         world['restock_requests'][draft['product']] = dict(
             product=draft['product'], quantity=0, buy=False, restock=case['restock'],
-            deadline_days=case.get('deadline_days',12), planning_day=world['day'],
+            deadline_days=max(0, old_deadline-world['day']), deadline_day=old_deadline, planning_day=world['day'],
             revises=draft['rfq'], previous_deadline_day=old_deadline,
             refresh_reason='; '.join(reasons))
         refreshed.append(draft['rfq'])
@@ -73,6 +83,7 @@ def submit(world, case):
 
 def problems(world, draft):
     case = draft["case"]
+    deadline = min(case['deadline_day'], case.get('previous_deadline_day') or case['deadline_day'])
     product = next(p for p in world["products"] if p["name"] == case["product"])
     reasons = []
     amounts = {key: round(sum(order[key] for order in case["orders"]), 4) for key in ("cost", "invoice")}
@@ -103,7 +114,7 @@ def problems(world, draft):
             reasons.append("Biaya atau waktu pengiriman berubah.")
         if order["quantity"] > current["capacity"]:
             reasons.append("Kapasitas ekspedisi tidak cukup.")
-        if world["day"] + current["lead_days"] > case["deadline_day"]:
+        if world["day"] + current["lead_days"] > deadline:
             reasons.append("ETA melewati tenggat awal.")
     return list(dict.fromkeys(reasons))
 
@@ -136,7 +147,8 @@ def decision(world, payload, actor):
         old = draft["case"]
         world["restock_requests"][draft["product"]] = {
             "product": draft["product"], "quantity": 0, "buy": False, "restock": old["restock"],
-            "deadline_days": old["deadline_days"],
+            "deadline_days": max(0, old['deadline_day']-world['day']), "deadline_day": old['deadline_day'],
+            "previous_deadline_day": old['deadline_day'],
             "planning_day": world["day"], "revises": draft["rfq"],
         }
     if action == "reject":
@@ -158,6 +170,7 @@ def resume(world):
             world["procurement_review"] = {"start_tick": world["tick"], "tick": world["tick"], "state": "stale"}
             continue
         world["case"] = deepcopy(draft["case"])
+        preserve_deadline(world['case'])
         world["case"]["human_authorized"] = True
         world["phase"] = "finance"
         return True

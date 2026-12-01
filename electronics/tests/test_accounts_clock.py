@@ -38,7 +38,7 @@ class AccountTests(unittest.TestCase):
         user = accounts.principal(self.db, authorization)
         self.assertEqual(user["role"], "company_admin")
         self.assertEqual(user["company_slug"], "biz")
-        self.assertTrue(user["must_change_password"])
+        self.assertFalse(user["must_change_password"])
         status, body = accounts.change_password(self.db, authorization, password, "new-secret-password")
         self.assertEqual(status, 200)
         self.assertFalse(body["user"]["must_change_password"])

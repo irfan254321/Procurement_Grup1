@@ -141,6 +141,11 @@ async function checkStages() {
   assert.ok(motion.delivery.points.some(point => point.equals(departure.position)), 'The delivery leg should revisit the carrier terminal.');
   assert.equal(arrival.phase, 'arrived');
   assert.ok(arrival.position.equals(route.at(-1)), 'Carrier deliveries and direct deliveries end at Gudang BIZ.');
+  const returning=shipmentPose(motion,5500),complete=shipmentPose(motion,8000);
+  assert.equal(returning.phase,'returning','A truck must leave the warehouse after unloading');
+  assert.equal(complete.phase,'complete','A completed trip cannot remain parked forever');
+  assert.ok(complete.position.equals(departure.position),'The trip finishes back at the carrier terminal');
+  assert.equal(complete.load,0);
   const { buildRoomStage, roomSeats, showroomPositions, sellerBooths } = await import('../../web/room-stage.mjs');
   const { createCharacter }=await import('../../web/character-3d.mjs');
   const renderModule = await import('../../web/room-3d.mjs');
@@ -230,13 +235,18 @@ async function checkStages() {
         assert.equal(counter.children.filter(item=>item.userData.stockDisplay).length,3);
         const empty=counter.getObjectByName(category+' demo 0');
         const available=counter.getObjectByName(category+' demo 1');
-        assert.equal(empty.visible,true,'Display model stays visible when its sale stock runs out.');
+        assert.equal(empty.visible,false,'An unavailable model must leave its display slot empty.');
         assert.equal(empty.userData.stockAvailable,false);
         assert.equal(available.userData.stockAvailable,true);
+        assert.equal(available.visible,true);
         const projected=new three.Vector3(x,.9,z+.45).project(camera);
         assert.equal(pickShowroomBooth(camera,stage,new three.Vector2(projected.x,projected.y)),category,
           'A click on the counter must select its booth.');
       }
+      stage.userData.setStock(products.map(product=>({...product,units:0})));
+      for(const {category} of sellerBooths)for(let i=0;i<3;i++)assert.equal(stage.getObjectByName(category+' demo '+i).visible,false);
+      stage.userData.setStock(products.map(product=>({...product,units:2})));
+      for(const {category} of sellerBooths)for(let i=0;i<3;i++)assert.equal(stage.getObjectByName(category+' demo '+i).visible,true,'Restocking restores the matching display model');
       for(const x of [bounds.min.x,bounds.max.x])for(const z of [bounds.min.z,bounds.max.z]){
         const projected=new three.Vector3(x,0,z).project(camera);
         assert.ok(Math.abs(projected.x)<1&&Math.abs(projected.y)<1,'The larger store fits the camera.');

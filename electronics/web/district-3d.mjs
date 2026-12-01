@@ -17,6 +17,8 @@ const freightLane=15.13;
 const pickupDriveMs=1250;
 const loadingMs=720;
 const deliveryDriveMs=2480;
+const unloadingMs=850;
+const returnDriveMs=1800;
 
 function lotCenter(lot){
   return {x:lot.x+.58,z:lot.y+.43};
@@ -91,11 +93,12 @@ function easeCorners(points,radius=.58){
 
 export function shipmentMotion(vendor,route=[],carrier){
   if(vendor.dockOffset!=null){
-    const {approach,delivery}=districtTransport(vendor,route,carrier);
-    return {approach:approach&&motionLeg(easeCorners(approach)),delivery:motionLeg(easeCorners(delivery))};
+    const {approach,delivery,returnTrip}=districtTransport(vendor,route,carrier);
+    return {approach:approach&&motionLeg(easeCorners(approach)),delivery:motionLeg(easeCorners(delivery)),
+      returnTrip:motionLeg(easeCorners(returnTrip))};
   }
   const direct=deliveryPath(vendor,route);
-  if(!carrier)return {approach:null,delivery:motionLeg(direct)};
+  if(!carrier)return {approach:null,delivery:motionLeg(direct),returnTrip:motionLeg([...direct].reverse())};
   const viaTerminal=deliveryPath(vendor,route,carrier);
   const terminal=lotCenter(carrier);
   const depotIndex=viaTerminal.findIndex(point=>point.x===terminal.x&&point.z===freightLane);
@@ -106,7 +109,8 @@ export function shipmentMotion(vendor,route=[],carrier){
   direct[0]=pickup;
   const approach=viaTerminal.slice(0,depotIndex+1).reverse();
   const delivery=route.includes(carrier.name)?viaTerminal:direct;
-  return {approach:motionLeg(approach),delivery:motionLeg(delivery)};
+  return {approach:motionLeg(approach),delivery:motionLeg(delivery),
+    returnTrip:motionLeg([...delivery].reverse().concat([...approach].reverse().slice(1)))};
 }
 
 function legPose(leg,progress){
@@ -138,8 +142,12 @@ export function shipmentPose(motion,elapsedMs){
     }
     elapsed-=loadingMs;
   }
-  const phase=elapsed<deliveryDriveMs?'delivery':'arrived';
-  return {...legPose(motion.delivery,elapsed/deliveryDriveMs),phase,load:1};
+  if(elapsed<deliveryDriveMs)return {...legPose(motion.delivery,elapsed/deliveryDriveMs),phase:'delivery',load:1};
+  elapsed-=deliveryDriveMs;
+  if(elapsed<unloadingMs)return {...legPose(motion.delivery,1),phase:'arrived',load:1-elapsed/unloadingMs};
+  elapsed-=unloadingMs;
+  if(elapsed<returnDriveMs&&motion.returnTrip)return {...legPose(motion.returnTrip,elapsed/returnDriveMs),phase:'returning',load:0};
+  return {...legPose(motion.returnTrip??motion.delivery,1),phase:'complete',load:0};
 }
 
 
@@ -199,17 +207,36 @@ export async function createDistrict(
     [[-25.56,-17.51],[25.51,-17.51],[25.51,17.52],[-25.56,17.52],[-25.56,-17.51]],
     [[-9.53,-6.52],[8.51,-6.52],[8.51,6.47],[-9.53,6.47],[-9.53,-6.52]],
   ].map(path=>motionLeg(easeCorners(path.map(([x,z])=>new THREE.Vector3(x,.025,z)),.65)));
-  const ambientCars=['#dba94a','#7c789d','#dd7a5a','#7babb8'].map((color,index)=>{
+  const ambientCars=['#dba94a','#7c789d','#dd7a5a','#7babb8','#68927b'].map((color,index)=>{
     const vehicle=makeDistrictVehicle(color);
+    vehicle.userData.ambientTraffic=true;
     scene.add(vehicle);
-    return {vehicle,path:ambientLoops[index%2],phase:index*.249,duration:index%2?27000:54000};
+    return {vehicle,path:ambientLoops[index%2],phase:index*.183,duration:index%2?27000:54000};
   });
 
   const routeLayer=new THREE.Group(), pulseGeometry=new THREE.SphereGeometry(1,10,7);
   scene.add(routeLayer);
   const routePulses=[];
   const fleet=new Map();
-  let frame=0,moveTime=-1,lastEvent,lastStamp,shippingMotions=[];
+  let fleetRun;
+  const completedTrips=new Set();
+  function syncFleetRun(run){
+    if(fleetRun===run)return;
+    fleetRun=run;completedTrips.clear();
+    for(const entry of fleet.values())delete entry.shipmentId;
+    try{
+      const saved=JSON.parse(sessionStorage.getItem('biz.fleet.completed')??'null');
+      if(saved?.run===run)for(const id of saved.ids??[])completedTrips.add(id);
+    }catch{}
+  }
+  function finishTrip(id){
+    if(completedTrips.has(id))return false;
+    completedTrips.add(id);
+    while(completedTrips.size>128)completedTrips.delete(completedTrips.values().next().value);
+    try{sessionStorage.setItem('biz.fleet.completed',JSON.stringify({run:fleetRun,ids:[...completedTrips]}));}catch{}
+    return true;
+  }
+  let frame=0,moveTime=-1,visitorTime=-1,lastEvent,lastStamp,lastShippingStamp,lastRouteStamp,lastShippingEvent,shippingMotions=[];
   let viewWidth=1400,viewHeight=700,lastFrame=null;
   const camera=new THREE.OrthographicCamera(-15,15,8,-8,.2,180);
   const orbit=defaultOrbit.clone(),targetOrbit=defaultOrbit.clone();
@@ -239,13 +266,21 @@ export async function createDistrict(
   function prepareShipping(event){
     if(event?.shipment!=='shipping')return [];
     const shipments=event.shipments?.length?event.shipments:[{vendor:event.vendor}];
+    const lanes=new Set();
     return shipments.flatMap(shipment=>{
+      const identity=shipment.id??event.tick+shipment.vendor+'|'+shipment.route?.carrier;
+      if(completedTrips.has(identity))return [];
       const vendor=vendorLots.get(shipment.vendor);
       if(!vendor)return [];
       const route=shipment.route?.path??[];
       const carrierName=shipment.route?.carrier??route.find(stop=>carrierLots.has(stop));
       const carrier=carrierLots.get(carrierName);
-      return [{carrierName,motion:shipmentMotion(vendor,route,carrier),...fleetEntry(shipment,carrierName)}];
+      const lane=shipment.vendor+'|'+carrierName;
+      if(lanes.has(lane))return [];
+      lanes.add(lane);
+      const entry=fleetEntry(shipment,carrierName);
+      if(entry.shipmentId!==identity){entry.shipmentId=identity;entry.started=performance.now();}
+      return [{carrierName,motion:shipmentMotion(vendor,route,carrier),...entry}];
     });
   }
 
@@ -304,13 +339,16 @@ export async function createDistrict(
   }
 
   function animateShipping(time){
+    let finished=false;
     for(const {vehicle,parcel} of fleet.values()){
       vehicle.visible=false;
       parcel.visible=false;
     }
-    shippingMotions.forEach(({motion,vehicle,parcel},index)=>{
-      const elapsed=reduce.matches?Infinity:time-moveTime-index*104;
+    shippingMotions.forEach(({motion,vehicle,parcel,started,shipmentId},index)=>{
+      const elapsed=reduce.matches?Infinity:time-started-index*104;
       const {position,angle,phase,load}=shipmentPose(motion,elapsed);
+      vehicle.userData.transportPhase=phase;
+      if(phase==='complete'){finished=finishTrip(shipmentId)||finished;return;}
       vehicle.position.copy(position);
       const nextAngle=phase==='pickup'?legPose(motion.delivery,0).angle:angle;
       const turn=Math.atan2(Math.sin(nextAngle-angle),Math.cos(nextAngle-angle));
@@ -327,6 +365,8 @@ export async function createDistrict(
         );
       }
     });
+    // Drain a shared lane even when a paused server keeps returning the same snapshot.
+    if(finished)shippingMotions=prepareShipping(lastShippingEvent);
     for(const {leg,pulse,delay,live} of routePulses){
       const progress=reduce.matches?.5:((Math.max(time-moveTime,0)/(live?1540:2500)+delay)%1);
       const pose=legPose(leg,progress);
@@ -417,7 +457,7 @@ export async function createDistrict(
     visitors.forEach((actor,index)=>{
       actor.root.visible=!scene.userData.officeClosed&&index<arrivals.length;
       if(!actor.root.visible)return;
-      const t=reduce.matches?1:THREE.MathUtils.clamp((time-moveTime-index*180)/1550,0,1);
+      const t=reduce.matches?1:THREE.MathUtils.clamp((time-visitorTime-index*180)/1550,0,1);
       actor.root.position.set(THREE.MathUtils.lerp(-17.7,-20.72,t)+index*.35,.14,3.22+index*.23);
       actor.animate(t<1?'walk':'idle',seconds,{reducedMotion:reduce.matches});
     });
@@ -605,16 +645,26 @@ export async function createDistrict(
   window.addEventListener('resize',resize);
   resize();
   return {update(state){
+    syncFleetRun(state?.run_id);
     scene.userData.officeClosed=!!state?.calendar&&!(state.calendar.minute>=480&&state.calendar.minute<1020);
     applyDaylight(scene,state?.calendar);
     const event=state?.history[0];
     const stamp=event&&[event.tick,event.title,event.shipment,event.vendor].join(':');
-    if(stamp!==lastStamp){
-      lastStamp=stamp;
+    if(stamp!==lastStamp&&event?.role==='buyer')visitorTime=performance.now();
+    const shipping=Array.isArray(state?.shipments)?{shipment:'shipping',shipments:state.shipments}:event;
+    const shippingStamp=state?.run_id+':'+JSON.stringify(shipping?.shipment==='shipping'?shipping.shipments??[{vendor:shipping.vendor,tick:shipping.tick}]:[]);
+    if(shippingStamp!==lastShippingStamp){
+      lastShippingStamp=shippingStamp;
+      lastShippingEvent=shipping;
       moveTime=performance.now();
-      shippingMotions=prepareShipping(event);
+      shippingMotions=prepareShipping(shipping);
+    }
+    const routeStamp=shippingStamp+':'+(event?.carrier_quote?stamp:'');
+    if(routeStamp!==lastRouteStamp){
+      lastRouteStamp=routeStamp;
       prepareRoutes(event);
     }
+    lastStamp=stamp;
     lastEvent=event;
     requestDraw();
   },setZoom,resetView,setAutoRotate,setFollowTruck};

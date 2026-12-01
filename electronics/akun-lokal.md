@@ -1,8 +1,7 @@
 # Akun demo BIZ District
 
 Dokumen publik ini boleh disertakan di GitHub. ID dan password berikut berlaku pada
-**instalasi baru** dengan mode bawaan `demo`. Pengguna wajib mengganti password saat
-login pertama sebelum membuka data privat. Akun yang sudah ada mempertahankan ID,
+**instalasi baru** dengan mode bawaan `demo`. Password demo langsung dapat dipakai tanpa wajib mengganti password. Akun yang sudah ada mempertahankan ID,
 password, dan riwayatnya saat kode diperbarui.
 
 | Perusahaan / lantai | ID login (username) | Password awal demo |
@@ -36,7 +35,16 @@ dan tidak ikut GitHub. Tabel publik ini tidak mengikuti perubahan password pengg
 Jika SQLite ditempatkan langsung di folder `electronics/`, ekspor privat dipindahkan
 ke `electronics/.biz-private/akun-lokal.md` agar dokumen publik ini tidak tertimpa.
 
-## Memulihkan password pada database yang sudah ada
+## Pemulihan opsional jika lupa password
+
+Pull/restart tidak mereset password dan tidak meminta penggantian password demo.
+Reset berikut hanya dipakai jika administrator memang lupa password lama.
+
+Jika password pernah diganti dan terlupa, **klik dua kali
+`RESET-AKUN-DEMO.cmd` di folder utama proyek pada laptop yang menjalankan server**.
+Jendela akan menampilkan ID/password demo yang telah diterapkan. Skrip dapat memakai
+Python tanpa memuat model AI, dan membuat akun yang belum ada sebelum melakukan reset.
+Jika browser membuka server laptop lain, jalankan reset pada laptop server tersebut.
 
 Jalankan dari folder utama repositori menggunakan Python di lingkungan aplikasi:
 
@@ -47,7 +55,7 @@ Jalankan dari folder utama repositori menggunakan Python di lingkungan aplikasi:
 
 Ganti username untuk akun lain. Untuk mengembalikan seluruh akun aktif ke password
 demo, gunakan `reset --all --mode demo`. Reset membuat cadangan SQLite, mencabut sesi
-akun yang direset, mewajibkan ganti password lagi, dan memperbarui dokumen privat.
+akun yang direset dan memperbarui dokumen privat. Mode demo tidak meminta ganti password.
 Transaksi, akun perusahaan lain, dan hak akses tetap dipertahankan.
 
 Untuk server publik yang menghendaki password awal acak, atur

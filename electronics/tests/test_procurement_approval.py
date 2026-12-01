@@ -97,6 +97,21 @@ class ProcurementApprovalTests(unittest.TestCase):
         self.assertNotEqual(world["case"]["rfq_id"], old)
         self.assertEqual(world["purchase_count"], 0)
         self.assertEqual(world["case"]["revises"], old)
+        self.assertEqual(world['case']['deadline_day'], draft['case']['deadline_day'])
+        self.assertEqual(world['case']['deadline_days'], 0, 'An expired request cannot silently gain twelve more days')
+
+    def test_offline_replacement_keeps_original_deadline(self):
+        world = self.pending()
+        draft = next(iter(world['procurement_drafts'].values()))
+        original = draft['case']['deadline_day']
+        world['day'] += 2
+        vendor = draft['case']['orders'][0]['vendor']
+        world['company_availability'][vendor] = False
+        draft['state'] = 'stale'
+        approval.refresh_expired(world)
+        request = world['restock_requests'][draft['product']]
+        self.assertEqual(request['deadline_day'], original)
+        self.assertEqual(request['deadline_days'], max(0, original-world['day']))
 
     def test_recheck_before_commit_catches_offline_and_rejection_delays(self):
         world = self.pending()

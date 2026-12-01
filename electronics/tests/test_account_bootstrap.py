@@ -23,7 +23,7 @@ class AccountBootstrapTests(unittest.TestCase):
         self.addCleanup(db.close)
         return db
 
-    def test_every_fresh_demo_identity_matches_public_document_and_requires_change(self):
+    def test_every_fresh_demo_identity_matches_public_document_without_change(self):
         db = self.database()
         created = accounts.ensure_schema(db, COMPANY_NAMES, mode='demo')
         public = (Path(__file__).resolve().parents[1]/'akun-lokal.md').read_text(encoding='utf-8')
@@ -33,7 +33,7 @@ class AccountBootstrapTests(unittest.TestCase):
                 self.assertIn(f"`{credential['username']}` | `{credential['password']}`", public)
                 status, session = accounts.authenticate(db, credential['username'], credential['password'])
                 self.assertEqual(status, 200)
-                self.assertTrue(session['must_change_password'])
+                self.assertFalse(session['must_change_password'])
         self.assertFalse(db.execute("SELECT 1 FROM users WHERE username='admin.biz' AND active=1").fetchone())
 
     def test_random_mode_is_opt_in_and_does_not_change_existing_accounts(self):
@@ -43,9 +43,23 @@ class AccountBootstrapTests(unittest.TestCase):
         self.assertEqual(len({row['password'] for row in created}), 14)
         for row in created:
             self.assertNotEqual(row['password'], accounts.initial_password(row['company_slug'], mode='demo'))
+            self.assertTrue(accounts.authenticate(db,row['username'],row['password'])[1]['must_change_password'])
         identities = db.execute('SELECT id,username,salt,digest FROM users').fetchall()
         self.assertEqual(accounts.ensure_schema(db, COMPANY_NAMES, mode='demo'), [])
         self.assertEqual(db.execute('SELECT id,username,salt,digest FROM users').fetchall(), identities)
+
+    def test_update_releases_only_documented_demo_gate_without_resetting_passwords(self):
+        db = self.database()
+        accounts.ensure_schema(db, COMPANY_NAMES, mode='demo')
+        _, login = accounts.authenticate(db, 'admin.jne', 'jne12345')
+        accounts.change_password(db, 'Bearer '+login['token'], 'jne12345', 'my-own-password-123')
+        db.execute('UPDATE users SET must_change_password=1')
+        before = db.execute('SELECT id,salt,digest FROM users').fetchall()
+        self.assertEqual(accounts.ensure_schema(db, COMPANY_NAMES, mode='demo'), [])
+        self.assertEqual(db.execute('SELECT id,salt,digest FROM users').fetchall(), before)
+        self.assertFalse(accounts.authenticate(db,'direktur.biz','biz12345')[1]['must_change_password'])
+        self.assertTrue(accounts.authenticate(db,'admin.jne','my-own-password-123')[1]['must_change_password'])
+        self.assertEqual(accounts.authenticate(db,'admin.jne','jne12345')[0],401)
 
     def test_reset_revokes_target_sessions_preserves_other_accounts_and_audits(self):
         db = self.database()
@@ -62,7 +76,7 @@ class AccountBootstrapTests(unittest.TestCase):
         self.assertEqual(accounts.authenticate(db, 'direktur.biz', 'changed-director-123')[0], 401)
         status, session = accounts.authenticate(db, 'direktur.biz', 'biz12345')
         self.assertEqual(status, 200)
-        self.assertTrue(session['must_change_password'])
+        self.assertFalse(session['must_change_password'])
         self.assertEqual(db.execute('SELECT id,username,company_slug,role,floor_slug FROM users').fetchall(), before)
         self.assertEqual(db.execute("SELECT count(*) FROM account_audit WHERE action='password_reset_local'").fetchone()[0], 1)
         with self.assertRaises(ValueError):

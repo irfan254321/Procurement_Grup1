@@ -1,8 +1,30 @@
 """One persistent world clock, independent from browser polling or tab count."""
 from contextlib import suppress
+import json
 import secrets
 from threading import Event, Thread
 import time
+
+DAY_SECONDS = 600
+NIGHT_SECONDS = 30
+
+
+def cadence(db, interval_ms):
+    """Keep integer business turns; change wall-clock cadence for day and night."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='world'").fetchone():
+        return dict(effective_interval_ms=interval_ms)
+    row = db.execute('SELECT state FROM world WHERE id=1').fetchone()
+    world = json.loads(row[0]) if row else {}
+    clock = world.get('calendar')
+    if not clock:
+        return dict(effective_interval_ms=interval_ms)
+    daytime = 360 <= clock['minute'] < 1080
+    minutes = clock.get('minutes_per_turn', 10)
+    seconds = DAY_SECONDS if daytime else NIGHT_SECONDS
+    delay = seconds * minutes / 720 * interval_ms / 2000
+    return dict(day_seconds=DAY_SECONDS, night_seconds=NIGHT_SECONDS,
+                daytime=daytime, speed=2000/interval_ms,
+                effective_interval_ms=round(delay*1000, 3))
 
 
 def ensure_schema(db):
@@ -18,7 +40,8 @@ def state(db):
     row = db.execute("SELECT running,interval_ms,last_tick_at,last_error,revision FROM simulation_runtime WHERE id=1").fetchone()
     if row is None:
         return dict(running=False, interval_ms=2000, last_tick_at=None, last_error="Pengatur waktu belum tersedia.", revision=0)
-    return dict(running=bool(row[0]), interval_ms=row[1], last_tick_at=row[2], last_error=row[3], revision=row[4])
+    return dict(running=bool(row[0]), interval_ms=row[1], last_tick_at=row[2], last_error=row[3], revision=row[4],
+                **cadence(db, row[1]))
 
 
 def configure(db, *, running=None, interval_ms=None):
@@ -31,7 +54,8 @@ def configure(db, *, running=None, interval_ms=None):
     effective_interval = current["interval_ms"] if interval_ms is None else interval_ms
     db.execute("""UPDATE simulation_runtime SET running=?,interval_ms=?,next_tick_at=?,
                   last_error=NULL,revision=revision+1 WHERE id=1""",
-               (int(effective_running), effective_interval, time.time() + effective_interval / 1000))
+               (int(effective_running), effective_interval,
+                time.time() + cadence(db, effective_interval)['effective_interval_ms'] / 1000))
     return state(db)
 
 
@@ -60,9 +84,11 @@ class SimulationClock:
                 self.advance(db)
                 # A slow turn never catches up by issuing a burst of overdue turns.
                 finished = time.time() if now is None else stamp
+                delay = cadence(db,row[1])['effective_interval_ms']/1000
+                due = stamp + delay if finished-stamp < delay else finished + delay
                 db.execute("""UPDATE simulation_runtime SET next_tick_at=?,last_tick_at=?,last_error=NULL,
                     revision=revision+1,lease_owner=NULL,lease_until=0 WHERE id=1""",
-                           (finished + row[1] / 1000, finished))
+                           (due, finished))
             return True
         except Exception as error:
             # The failed business turn is rolled back before recording the failure.
@@ -73,9 +99,13 @@ class SimulationClock:
             return False
 
     def _run(self):
-        while not self._stop.wait(.2):
+        delay = .2
+        while not self._stop.wait(delay):
             with suppress(Exception):
                 self.run_once()
+                with self.connect() as db:
+                    row = db.execute('SELECT running,next_tick_at FROM simulation_runtime WHERE id=1').fetchone()
+                delay = max(.01,min(.2,row[1]-time.time())) if row and row[0] else .2
 
     def start(self):
         if self._thread and self._thread.is_alive():

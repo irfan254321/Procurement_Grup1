@@ -8,6 +8,7 @@ from .availability import online
 from .base import hold_restock, restock_funds, rupiah
 from .analytics import forecast_demand
 from math import ceil
+from .fulfillment import purchases
 
 
 def mark_review(world, state):
@@ -26,6 +27,8 @@ def procurement(ctx, w, c, p, q, rng, mode, opening):
     c.setdefault("product_label", p.get("display_name", p["name"]))
     if c.get('revises') and not c.get('rfq_id'):
         c['planning_day'] = w['day']
+        if c.get('deadline_day') is not None:
+            c['deadline_days'] = max(0, c['deadline_day']-w['day'])
     c.setdefault("rfq_id", f"RFQ-{w['tick']:06d}")
     c.setdefault("planning_day", w["day"])
     demand = c.get("demand", 0)
@@ -36,9 +39,10 @@ def procurement(ctx, w, c, p, q, rng, mode, opening):
     observations = completed_demand_rows(p,w["day"] + int("calendar" not in w))
     observed = len(observations)
     forecast["observation_days"] = observed
-    incoming = sum(max(0, order["quantity"] - order.get("received_quantity", 0))
-                   for order in (w.get("last_purchase") or {}).get("orders", [])
-                   if order.get("product") == p["name"] and order.get("status") != "paid")
+    incoming_orders = {order['id']:order for batch in [*purchases(w),w.get('last_purchase') or {}]
+                       for order in batch.get('orders',[]) if order.get('id')}
+    incoming = sum(order['quantity'] for order in incoming_orders.values()
+                   if order.get('product') == p['name'] and 'received_quantity' not in order)
     recommendation = max(6, 12-p["units"], demand-p["units"])
     method = "Target stok awal"
     if observed >= 7:

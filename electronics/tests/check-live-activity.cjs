@@ -1,0 +1,25 @@
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
+const web=path.join(__dirname,'../web'),nodes=new Map();
+const get=id=>{if(!nodes.has(id))nodes.set(id,{dataset:{},style:{},hidden:false,innerHTML:'',textContent:'',querySelectorAll:()=>[]});return nodes.get(id);};
+const context=vm.createContext({$:get,esc:v=>String(v??'').replaceAll('<','&lt;'),rupiah:v=>'Rp'+v,productLabel:v=>v??'Produk',
+  vendors:{'CloudSoft Corp.':{color:'#728e60'}},carriers:{},window:{},document:{},performance:{now:()=>100}});
+for(const file of ['scenes.js','room-jobs.js','interiors.js'])vm.runInContext(fs.readFileSync(path.join(web,file),'utf8'),context);
+vm.runInContext("state={tick:10,phase:'counter',products:[],history:[],calendar:{minute:600},negotiation:{vendor:'CloudSoft Corp.',round:1,event:{speaker:'buyer',action:'counter'}}}",context);
+const roster=vm.runInContext("roomPeople('deal',floorRooms.deal,state,null).staff",context);
+const guest=roster.find(p=>p.id==='visitor');assert.ok(guest);assert.equal(guest.role,'vendor');assert.equal(guest.company,'CloudSoft Corp.');
+const meeting=context.liveSceneEvent(vm.runInContext('state',context));
+assert.match(context.negotiationScene({company:'BIZ',...meeting.meeting}),/CloudSoft Corp/);
+assert.doesNotMatch(context.negotiationScene({company:'BIZ',...meeting.meeting}),/undefined/);
+vm.runInContext('state.negotiation=null',context);
+assert.equal(vm.runInContext("roomPeople('deal',floorRooms.deal,state,{meeting:{vendor:'CloudSoft Corp.'}}).staff.some(p=>p.id==='visitor')",context),false,'Finished negotiations must remove the guest');
+const quote={product:'Laptop',orders:[{vendor:'CloudSoft Corp.',selected_carrier:'JNE',options:['JNE','J&T Cargo','Pos Logistik Indonesia'].map(carrier=>({carrier,eligible:true,selected:carrier==='JNE'}))}]};
+const svg=context.carrierNegotiationScene(quote);
+for(const carrier of ['JNE','J&T Cargo','Pos Logistik'])assert.match(svg,new RegExp(carrier));
+assert.match(svg,/carrier-negotiation-art/);assert.doesNotMatch(svg,/undefined|NaN/);
+assert.doesNotMatch(context.inspectionScene({title:'Diperiksa',detail:'Pemeriksaan gudang',inspection:{vendor:'TechMart Inc.',state:'inspected',damaged:true}}),/true unit|undefined|NaN/);
+assert.equal(context.liveSceneEvent({tick:99,history:[{tick:1,shipment:'shipping'}],shipments:[]}),null,'Old shipping events cannot live forever');
+assert.equal(context.liveSceneEvent({tick:99,history:[],shipments:[{id:'active',vendor:'TechMart Inc.'}]}).shipment,'shipping');
+const closed={tick:10,calendar:{minute:1080},negotiation:{vendor:'CloudSoft Corp.'},history:[{tick:10,meeting:{vendor:'CloudSoft Corp.'}}],shipments:[]};
+assert.equal(context.liveSceneEvent(closed),null,'Negotiation animation pauses outside office hours');
+assert.equal(context.liveSceneEvent({...closed,shipments:[{id:'night-delivery',vendor:'TechMart Inc.'}]}).shipment,'shipping','Night transport remains visible while offices are closed');
+console.log('Checked vendor guest lifecycle, public SVG overlays, three carrier actors, safe missing values, and expiry of old activity.');

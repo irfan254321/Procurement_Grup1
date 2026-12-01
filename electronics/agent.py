@@ -128,6 +128,8 @@ def new_world(mode="auto", *, rng=None, calendar_enabled=True):
 
 def load_world(db):
     world = storage.read_world(db)
+    from agents.fulfillment import reconnect
+    reconnect(world)
     customer_state(world)
     initialize_finance(world)
     migrate_supplier_catalog(world)
@@ -538,6 +540,7 @@ class Handler(BaseHTTPRequestHandler):
 class ExclusiveHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = False
     allow_reuse_port = False
+    request_queue_size = 64
 
     def server_bind(self):
         if hasattr(socket,"SO_EXCLUSIVEADDRUSE"):

@@ -15,7 +15,7 @@ import test_director_http as http
 
 
 class ApprovalRefreshTests(unittest.TestCase):
-    def test_long_wait_creates_one_new_proposal_requiring_new_yes(self):
+    def test_expired_revision_cannot_extend_deadline_and_new_need_requires_new_yes(self):
         w=fixtures.ProcurementApprovalTests().pending()
         old=next(iter(w['procurement_drafts'].values()))
         deadline=old['case']['deadline_day'];w['day']=deadline+200
@@ -23,6 +23,8 @@ class ApprovalRefreshTests(unittest.TestCase):
         self.assertEqual(old['state'],'revised')
         self.assertEqual(old['case']['deadline_day'],deadline)
         self.assertEqual(w['restock_requests'][old['product']]['revises'],old['rfq'])
+        self.assertEqual(w['restock_requests'][old['product']]['deadline_day'],deadline)
+        self.assertEqual(w['restock_requests'][old['product']]['deadline_days'],0)
         revision=old['revision'];approval.refresh_expired(w)
         self.assertEqual(old['revision'],revision)
         w['queue']=[]
@@ -31,7 +33,7 @@ class ApprovalRefreshTests(unittest.TestCase):
             replacement=next((d for d in w['procurement_drafts'].values() if d['rfq']!=old['rfq'] and d['state']=='pending'),None)
             if replacement:break
         self.assertIsNotNone(replacement)
-        self.assertEqual(replacement['case']['revises'],old['rfq'])
+        self.assertNotIn('revises',replacement['case'],'An expired revision is infeasible; a later stock request is a new need')
         self.assertGreater(replacement['case']['deadline_day'],deadline)
         self.assertNotIn('human_authorized',replacement['case'])
         self.assertEqual(w['purchase_count'],0);self.assertEqual(w['reserved'],0)
