@@ -7,16 +7,38 @@ from . import calendar
 from .base import refresh_restock_holds, rupiah
 
 
+def _substitute_product(world, case, product, quantity, intent):
+    """Select the same affordable in-stock substitute within the category."""
+    if "calendar" in world and intent == "buy" and case.get("substitution_allowed") and case.get("buy") and product["units"]<quantity:
+        alternatives=[item for item in world["products"] if item.get("category")==product.get("category") and item["name"]!=product["name"] and item["units"]>=quantity and item["retail_idr"]/SCALE*quantity<=case.get("total_budget",0)]
+        if alternatives:
+            replacement=min(alternatives,key=lambda item:item["retail_idr"])
+            case.update(requested_product=product["name"],substituted_from=product["name"],product=replacement["name"],**price_snapshot(replacement))
+            case["budget"]=case["total_budget"]/quantity
+            product=replacement
+    return product
+
+
+def _observe_purchase_demand(world, case, product, requested_product, quantity, sold, stock_shortage):
+    """Record requested, substituted, sold, and unfilled demand once."""
+    if sold or stock_shortage:
+        substituted = sold if requested_product is not product else 0
+        if substituted:
+            observe_demand(requested_product,world["day"],quantity,sold=0,substituted_out=substituted)
+            calendar.record(world,requested_product,"requested",quantity,case.get("id"))
+            calendar.record(world,requested_product,"substituted_out",substituted,case.get("id"))
+            calendar.record(world,product,"substituted_in",substituted,case.get("id"))
+        observe_demand(product, world["day"], 0 if substituted else quantity, sold=sold, substituted_in=substituted)
+        if not substituted:
+            calendar.record(world,product,"requested",quantity,case.get("id"))
+        calendar.record(world,product,"sold",sold,case.get("id"))
+        calendar.record(world,product,"unfilled",quantity-sold,case.get("id"))
+
+
 def seller(ctx, w, c, p, q, rng, mode, opening):
     requested_product = p
     intent = c.get("visit_intent", "buy")
-    if "calendar" in w and intent == "buy" and c.get("substitution_allowed") and c.get("buy") and p["units"]<q:
-        alternatives=[item for item in w["products"] if item.get("category")==p.get("category") and item["name"]!=p["name"] and item["units"]>=q and item["retail_idr"]/SCALE*q<=c.get("total_budget",0)]
-        if alternatives:
-            replacement=min(alternatives,key=lambda item:item["retail_idr"])
-            c.update(requested_product=p["name"],substituted_from=p["name"],product=replacement["name"],**price_snapshot(replacement))
-            c["budget"]=c["total_budget"]/q
-            p=replacement
+    p = _substitute_product(w, c, p, q, intent)
     quote = c if "quoted_retail_idr" in c else price_snapshot(p)
     retail = quote["quoted_retail"]
     unit_gross = quote["quoted_retail_idr"] / SCALE
@@ -28,18 +50,7 @@ def seller(ctx, w, c, p, q, rng, mode, opening):
     stock_exact = p["units"] == q
     sold = q if wants_to_buy and p["units"] >= q and (can_sell or stock_exact) else 0
     stock_shortage = wants_to_buy and p["units"] < q
-    if sold or stock_shortage:
-        substituted = sold if requested_product is not p else 0
-        if substituted:
-            observe_demand(requested_product,w["day"],q,sold=0,substituted_out=substituted)
-            calendar.record(w,requested_product,"requested",q,c.get("id"))
-            calendar.record(w,requested_product,"substituted_out",substituted,c.get("id"))
-            calendar.record(w,p,"substituted_in",substituted,c.get("id"))
-        observe_demand(p, w["day"], 0 if substituted else q, sold=sold, substituted_in=substituted)
-        if not substituted:
-            calendar.record(w,p,"requested",q,c.get("id"))
-        calendar.record(w,p,"sold",sold,c.get("id"))
-        calendar.record(w,p,"unfilled",q-sold,c.get("id"))
+    _observe_purchase_demand(w, c, p, requested_product, q, sold, stock_shortage)
     customer = "Pelanggan "+str(c["id"]) if "id" in c else "Pelanggan"
     if sold:
         title, status = "Penjualan berhasil", "Terlayani"

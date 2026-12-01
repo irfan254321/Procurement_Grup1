@@ -23,6 +23,70 @@ def plan_amounts(orders):
             for key in ("goods_cost", "freight", "cost", "vat", "invoice")}
 
 
+def _plan_restock(world, case, product, opening):
+    """Prepare the quantity recommendation and its recorded dataset evidence."""
+    demand = case.get("demand", 0)
+    lead = min((supplier["lead_days"] for name, supplier in world["suppliers"].items()
+                if supplier.get("lead_days") and online(world, name)), default=1)
+    forecast = forecast_demand(product, world["day"], lead)
+    # Legacy saves have day-sized turns and no partially completed business day.
+    observations = completed_demand_rows(product,world["day"] + int("calendar" not in world))
+    observed = len(observations)
+    forecast["observation_days"] = observed
+    incoming_orders = {order['id']:order for batch in [*purchases(world),world.get('last_purchase') or {}]
+                       for order in batch.get('orders',[]) if order.get('id')}
+    incoming = sum(order['quantity'] for order in incoming_orders.values()
+                   if order.get('product') == product['name'] and 'received_quantity' not in order)
+    recommendation = max(6, 12-product["units"], demand-product["units"])
+    method = "Target stok awal"
+    if observed >= 7:
+        target = max(forecast["dynamic_rop"] + ceil(forecast["forecast_3_days"]), demand)
+        recommendation = max(1, target-product["units"]-incoming)
+        method = "ROP dinamis + prakiraan 3 hari"
+    explicit_quantity = "restock" in case
+    case.setdefault("restock", min(40 if opening == "supply" else 14,
+                                recommendation))
+    case.setdefault("deadline_days", 12)
+    case.setdefault("deadline_day", case["planning_day"] + case["deadline_days"])
+    case["plan_trace"] = {"need": {
+        "rfq_tick": world["tick"], "day": case["planning_day"],
+        "stock_at_request": case.get("stock_snapshot"), "stock_at_rfq": product["units"],
+        "requested_units": case["restock"], "deadline_days": case["deadline_days"],
+        "revises": case.get('revises'), "previous_deadline_day": case.get('previous_deadline_day'),
+        "refresh_reason": case.get('refresh_reason'),
+        "reason": (f"Usulan {case['restock']} unit; stok {product['units']} unit, PO belum diterima {incoming} unit, "
+                   f"prakiraan 3 hari {forecast['forecast_3_days']:.1f} unit, ROP {forecast['dynamic_rop']} unit. "
+                   f"Dasar: {method}, {observed} hari pengamatan lengkap."
+                   + (" Jumlah mengikuti kebutuhan eksplisit atau rencana sebelumnya." if explicit_quantity else "")),
+        "dataset": {"source": product.get("history_source","Riwayat permintaan BIZ"), "observation_days": observed,
+                    "forecast": forecast, "stock": product["units"], "incoming": incoming,
+                    "requested": sum(row["requested"] for row in observations.values()),
+                    "sold": sum(row.get("sold",0) for row in observations.values()),
+                    "unfilled": sum(row.get("unfilled",0) for row in observations.values()),
+                    "quantity_override": explicit_quantity,
+                    "method": method, "recommended_units": min(40 if opening == "supply" else 14, recommendation)},
+    }}
+
+
+def _vendor_priority(world, case, product, vendor):
+    """Score and annotate a candidate without changing the sorting policy."""
+    quantity = min(case["restock"],vendor["capacity"])
+    routes = quote_routes(world,vendor["name"],quantity,vendor["price"]) if quantity > 0 else []
+    feasible = [route for route in routes if route["online"] and route["capacity"] >= quantity
+                and route["lead_days"] <= case["deadline_days"]]
+    if not feasible:
+        vendor["priority_prediction"] = {"eligible":False,"reason":"Tidak ada rute layak atau kapasitas tersedia."}
+        return (True,True,vendor["price"],vendor["name"])
+    route = min(feasible,key=lambda route:(route["lead_days"],route["late_probability"],
+                route["fixed_freight"]+route["unit_freight"]*quantity))
+    features = [vendor["price"]/max(.01,product["reference"]),vendor["capacity"]/max(1,case["restock"]),
+                route["late_probability"],route["lead_days"]/max(1,case["deadline_days"])]
+    priority = probability("priority",features,.5) >= .5
+    vendor["priority_prediction"] = dict(model="SVM",eligible=True,preferred=priority,features=features,
+        late_probability=route["late_probability"],lead_days=route["lead_days"])
+    return (False,not priority,vendor["price"],vendor["name"])
+
+
 def procurement(ctx, w, c, p, q, rng, mode, opening):
     c.setdefault("product_label", p.get("display_name", p["name"]))
     if c.get('revises') and not c.get('rfq_id'):
@@ -31,67 +95,11 @@ def procurement(ctx, w, c, p, q, rng, mode, opening):
             c['deadline_days'] = max(0, c['deadline_day']-w['day'])
     c.setdefault("rfq_id", f"RFQ-{w['tick']:06d}")
     c.setdefault("planning_day", w["day"])
-    demand = c.get("demand", 0)
-    lead = min((supplier["lead_days"] for name, supplier in w["suppliers"].items()
-                if supplier.get("lead_days") and online(w, name)), default=1)
-    forecast = forecast_demand(p, w["day"], lead)
-    # Legacy saves have day-sized turns and no partially completed business day.
-    observations = completed_demand_rows(p,w["day"] + int("calendar" not in w))
-    observed = len(observations)
-    forecast["observation_days"] = observed
-    incoming_orders = {order['id']:order for batch in [*purchases(w),w.get('last_purchase') or {}]
-                       for order in batch.get('orders',[]) if order.get('id')}
-    incoming = sum(order['quantity'] for order in incoming_orders.values()
-                   if order.get('product') == p['name'] and 'received_quantity' not in order)
-    recommendation = max(6, 12-p["units"], demand-p["units"])
-    method = "Target stok awal"
-    if observed >= 7:
-        target = max(forecast["dynamic_rop"] + ceil(forecast["forecast_3_days"]), demand)
-        recommendation = max(1, target-p["units"]-incoming)
-        method = "ROP dinamis + prakiraan 3 hari"
-    explicit_quantity = "restock" in c
-    c.setdefault("restock", min(40 if opening == "supply" else 14,
-                                recommendation))
-    c.setdefault("deadline_days", 12)
-    c.setdefault("deadline_day", c["planning_day"] + c["deadline_days"])
-    c["plan_trace"] = {"need": {
-        "rfq_tick": w["tick"], "day": c["planning_day"],
-        "stock_at_request": c.get("stock_snapshot"), "stock_at_rfq": p["units"],
-        "requested_units": c["restock"], "deadline_days": c["deadline_days"],
-        "revises": c.get('revises'), "previous_deadline_day": c.get('previous_deadline_day'),
-        "refresh_reason": c.get('refresh_reason'),
-        "reason": (f"Usulan {c['restock']} unit; stok {p['units']} unit, PO belum diterima {incoming} unit, "
-                   f"prakiraan 3 hari {forecast['forecast_3_days']:.1f} unit, ROP {forecast['dynamic_rop']} unit. "
-                   f"Dasar: {method}, {observed} hari pengamatan lengkap."
-                   + (" Jumlah mengikuti kebutuhan eksplisit atau rencana sebelumnya." if explicit_quantity else "")),
-        "dataset": {"source": p.get("history_source","Riwayat permintaan BIZ"), "observation_days": observed,
-                    "forecast": forecast, "stock": p["units"], "incoming": incoming,
-                    "requested": sum(row["requested"] for row in observations.values()),
-                    "sold": sum(row.get("sold",0) for row in observations.values()),
-                    "unfilled": sum(row.get("unfilled",0) for row in observations.values()),
-                    "quantity_override": explicit_quantity,
-                    "method": method, "recommended_units": min(40 if opening == "supply" else 14, recommendation)},
-    }}
+    _plan_restock(w, c, p, opening)
     candidates = [{**v, "capacity": min(w["suppliers"][v["name"]]["capacity_remaining"],
                                         w["suppliers"][v["name"]]["stock"][p["name"]], c["restock"])}
                   for v in p["vendors"] if v["name"] in w["suppliers"] and online(w,v["name"])]
-    def key(v):
-        quantity = min(c["restock"],v["capacity"])
-        routes = quote_routes(w,v["name"],quantity,v["price"]) if quantity > 0 else []
-        feasible = [route for route in routes if route["online"] and route["capacity"] >= quantity
-                    and route["lead_days"] <= c["deadline_days"]]
-        if not feasible:
-            v["priority_prediction"] = {"eligible":False,"reason":"Tidak ada rute layak atau kapasitas tersedia."}
-            return (True,True,v["price"],v["name"])
-        route = min(feasible,key=lambda route:(route["lead_days"],route["late_probability"],
-                    route["fixed_freight"]+route["unit_freight"]*quantity))
-        features = [v["price"]/max(.01,p["reference"]),v["capacity"]/max(1,c["restock"]),
-                    route["late_probability"],route["lead_days"]/max(1,c["deadline_days"])]
-        priority = probability("priority",features,.5) >= .5
-        v["priority_prediction"] = dict(model="SVM",eligible=True,preferred=priority,features=features,
-            late_probability=route["late_probability"],lead_days=route["lead_days"])
-        return (False,not priority,v["price"],v["name"])
-    c.update(candidates=sorted(candidates, key=key), vendor_index=0, offers=[],
+    c.update(candidates=sorted(candidates, key=lambda vendor: _vendor_priority(w, c, p, vendor)), vendor_index=0, offers=[],
              ceiling=round(min(p["reference"]*1.08, p["retail"]/MIN_MARKUP), 2),
              planned_quantity=c["restock"])
     if not candidates:

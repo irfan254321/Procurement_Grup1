@@ -322,8 +322,8 @@ class ReceivingTests(unittest.TestCase):
                     status, body = request(f"/api/companies/{slug}/status")
                     self.assertEqual((status, body["online"]), (200, False))
                     for command in ("access", "negotiations"):
-                        self.assertEqual(request(f"/api/companies/{slug}/{command}")[0], 503)
-                    self.assertEqual(request(f"/api/companies/{slug}/access", method="POST")[0], 503)
+                        self.assertEqual(request(f"/api/companies/{slug}/{command}")[0], 401)
+                    self.assertEqual(request(f"/api/companies/{slug}/access", method="POST")[0], 403)
                     with server.connect() as db:
                         self.assertFalse(server.company_access.configured(db, slug))
             self.assertEqual(request("/biz/")[0], 200)
@@ -348,7 +348,7 @@ class ReceivingTests(unittest.TestCase):
             self.assertIn('data-company-offline="false"', body.decode())
             self.assertIn("landing.js", body.decode())
             self.assertEqual(request(f"/api/companies/{slug}/status")[1]["online"], True)
-            self.assertEqual(request(f"/api/companies/{slug}/access")[0], 200)
+            self.assertEqual(request(f"/api/companies/{slug}/access")[0], 401)
 
     def test_local_domain_setup_preserves_other_hosts_and_is_repeatable(self):
         from local_domains import hosts_with_domains, BEGIN, LOCAL_HOSTS, hostname

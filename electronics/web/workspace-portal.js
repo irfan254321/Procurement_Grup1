@@ -36,6 +36,7 @@ function updatePortalSummary(data,user){
   document.body.classList.add('portal-'+company);
   $('portal-company').textContent=name;$('portal-monogram').textContent=monogram;$('portal-footer-name').textContent=name;
   $('portal-brand').href='/'+company+'/';$('portal-site-link').href='/'+company+'/';
+  if($('portal-district-link'))$('portal-district-link').href='/district/';
   const descriptions={seller:'Katalog, pelanggan, antrean, dan hasil penjualan BIZ Store.',stock:'Persediaan, penerimaan barang, pemeriksaan, dan karantina.',finance:'Kas, anggaran, kelayakan pengadaan, faktur, dan laporan keuangan.',procurement:'Kebutuhan, harga katalog, rencana otomatis, pemasok, dan pengiriman.',deal:'Jadwal penawaran, putaran negosiasi, dan kesepakatan.',director:'Tinjau usulan, putuskan pengadaan, dan evaluasi hasil pemenuhan.'};
   $('portal-title').textContent=floor.startsWith('company:')?name:floorAccounts[floor][0]+' BIZ';
   $('portal-description').textContent=descriptions[floor]??(company==='jne'||company==='jt-cargo'||company==='pos-logistik'?'Jadwal kiriman, aktivitas armada, dan status operasional ekspedisi.':'Katalog produk, harga penawaran, persediaan, dan jadwal pemenuhan.');

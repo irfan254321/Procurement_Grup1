@@ -180,7 +180,11 @@ def quote_routes(world, vendor, quantity, unit_price):
         source_days = float(prediction["predicted_days"])
         lead_days = max(1, min(12, ceil(source_days / HISTORICAL_DAYS_PER_SIM_DAY * service["speed"])))
         from predictive import risk_features, probability
-        inputs=risk_features(supplier["index"],list(CARRIERS).index(service["carrier"]),quantity,lead_days,service["distance"],1)
+        # Map active vendors to the 0..3 IDs used by the risk training dataset.
+        # Building/profile slots contain a retired vendor gap and are not ML IDs.
+        vendor_id = {'CloudSoft Corp.':0,'FurniWorks Ltd.':1,'QuickDeliver Ltd.':2,'TechMart Inc.':3}.get(
+            vendor, max(0,min(3,supplier['index'])))
+        inputs=risk_features(vendor_id,list(CARRIERS).index(service["carrier"]),quantity,lead_days,service["distance"],1)
         risk=probability("late",inputs) if "calendar" in world else float(prediction["late_probability"])
         damage=probability("damage",inputs,.03) if "calendar" in world else 0
         from agents.analytics import vendor_scorecard

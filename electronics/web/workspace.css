@@ -43,3 +43,7 @@ header{min-height:72px;padding:16px clamp(20px,4vw,60px);box-shadow:0 1px 0 #fff
 @media(max-width:900px){.director-basis-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:480px){.director-evidence{padding:16px}.director-risk-summary{grid-template-columns:1fr}.director-basis-grid dd{font-size:18px}}
 .director-row-progress{display:block;margin-top:8px;max-width:310px;color:#42685a;font-size:11px;line-height:1.6}
+
+/* Keep active district navigation readable on hover. */
+.tab.active:hover:not(:disabled){background:#315c52;color:#fff}
+#site-login-message.is-instruction{color:#315c52}

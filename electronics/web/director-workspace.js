@@ -133,7 +133,10 @@ function updateDirectorNotice(count){
       const response=await fetch('/api/companies/biz/floors/director',{headers:{Authorization:'Bearer '+session.token},cache:'no-store'});
       const current=()=>{try{return JSON.parse(sessionStorage.getItem('biz.floor.auth:director')??'null')?.token===session.token;}catch{return false;}};
       if(!current())return;
-      if(!response.ok){updateDirectorNotice(0);return;}
+      if(!response.ok){
+        if(response.status===401||response.status===403)sessionStorage.removeItem('biz.floor.auth:director');
+        updateDirectorNotice(0);return;
+      }
       const data=await response.json();
       if(current())updateDirectorNotice(data.pending_count);
     }catch{updateDirectorNotice(0);}finally{reading=false;}

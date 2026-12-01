@@ -8,10 +8,10 @@ import json
 import os
 from pathlib import Path
 import secrets
-import re
 import time
 
 from .company_access import password_digest, token_digest
+from .account_schema import ensure_account_tables
 
 SESSION_SECONDS = 3600
 PASSWORD_MIN = 8
@@ -33,34 +33,7 @@ def initial_password(company_slug, *, mode=None):
 
 def ensure_schema(db, companies, *, mode=None):
     selected_mode = password_mode(mode)
-    db.execute("""CREATE TABLE IF NOT EXISTS companies (
-        slug TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active')""")
-    schema = db.execute("SELECT sql FROM sqlite_master WHERE name='users'").fetchone()
-    if schema and "'government'" in schema[0]:
-        db.execute("DELETE FROM user_sessions WHERE user_id IN (SELECT id FROM users WHERE role='government')")
-        db.execute("DELETE FROM users WHERE role='government'")
-        replacement = re.sub(r'CREATE TABLE\s+(?:"users"|users)', 'CREATE TABLE users_director', schema[0], count=1, flags=re.I)
-        db.execute(replacement.replace("'government'", "'biz_director'"))
-        db.execute('INSERT INTO users_director SELECT * FROM users')
-        db.execute('DROP TABLE users')
-        db.execute('ALTER TABLE users_director RENAME TO users')
-    existing_columns = {row[1] for row in db.execute("PRAGMA table_info(companies)")}
-    for column in ("domain", "business_type", "address"):
-        if column not in existing_columns:
-            db.execute(f"ALTER TABLE companies ADD COLUMN {column} TEXT")
-    db.execute("""CREATE TABLE IF NOT EXISTS users (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE,
-        company_slug TEXT REFERENCES companies(slug), role TEXT NOT NULL,
-        salt BLOB NOT NULL, digest BLOB NOT NULL, active INTEGER NOT NULL DEFAULT 1,
-        must_change_password INTEGER NOT NULL DEFAULT 1,
-        failures INTEGER NOT NULL DEFAULT 0, retry_after REAL NOT NULL DEFAULT 0,
-        CHECK(role IN ('company_admin','biz_director','simulator_admin')))""")
-    db.execute("""CREATE TABLE IF NOT EXISTS user_sessions (
-        token_hash BLOB PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
-        expires REAL NOT NULL)""")
-    db.execute("""CREATE TABLE IF NOT EXISTS account_audit (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT,
-        action TEXT NOT NULL, created_at REAL NOT NULL, detail TEXT NOT NULL)""")
+    ensure_account_tables(db)
     for slug, name in companies.items():
         db.execute("INSERT INTO companies(slug,name) VALUES (?,?) ON CONFLICT(slug) DO UPDATE SET name=excluded.name", (slug, name))
         from local_domains import COMPANY_DOMAINS
@@ -133,12 +106,9 @@ def authenticate(db, username, password, *, company=None, floor=None):
     username = username.strip().lower()
     row = db.execute("SELECT id,username,company_slug,role,must_change_password,salt,digest,active,failures,retry_after FROM users WHERE username=?", (username,)).fetchone()
     if not row or not row[7]:
+        password_digest(password, b'unknown-account-padding!')
         _audit(db, username, "login_failed")
         return 401, {"error": "Username atau kata sandi salah."}
-    if (company is not None and row[2] != company) or (floor is not None and
-            db.execute('SELECT floor_slug FROM users WHERE id=?',(row[0],)).fetchone()[0] != floor):
-        _audit(db, username, 'login_scope_denied', {'company':company, 'floor':floor})
-        return 403, {'error':'Akun tidak sesuai dengan perusahaan.'}
     if row[9] > time.time():
         return 429, {"error": "Terlalu banyak percobaan. Coba kembali dalam 60 detik."}
     if not compare_digest(password_digest(password, row[5]), row[6]):
@@ -147,6 +117,10 @@ def authenticate(db, username, password, *, company=None, floor=None):
                    (0 if failures >= 5 else failures, time.time() + 60 if failures >= 5 else 0, row[0]))
         _audit(db, username, "login_failed")
         return 401, {"error": "Username atau kata sandi salah."}
+    if (company is not None and row[2] != company) or (floor is not None and
+            db.execute('SELECT floor_slug FROM users WHERE id=?',(row[0],)).fetchone()[0] != floor):
+        _audit(db, username, 'login_scope_denied', {'company':company, 'floor':floor})
+        return 403, {'error':'Akun tidak sesuai dengan perusahaan.'}
     db.execute("UPDATE users SET failures=0,retry_after=0 WHERE id=?", (row[0],))
     db.execute("DELETE FROM user_sessions WHERE expires<=?", (time.time(),))
     token = secrets.token_urlsafe(32)
@@ -180,12 +154,18 @@ def change_password(db, authorization, current_password, new_password):
     user = principal(db, authorization)
     if not user:
         return 401, {"error": "Silakan login kembali."}
-    if not isinstance(current_password, str) or not isinstance(new_password, str) or not PASSWORD_MIN <= len(new_password) <= 128:
+    if not isinstance(current_password, str) or len(current_password)>128 or not isinstance(new_password, str) or not PASSWORD_MIN <= len(new_password) <= 128:
         return 400, {"error": "Kata sandi baru harus 8–128 karakter."}
-    salt, digest = db.execute("SELECT salt,digest FROM users WHERE id=?", (user["id"],)).fetchone()
+    salt, digest, failures, retry_after = db.execute("SELECT salt,digest,failures,retry_after FROM users WHERE id=?", (user["id"],)).fetchone()
+    if retry_after > time.time():
+        return 429, {'error': 'Terlalu banyak percobaan. Coba kembali dalam 60 detik.'}
     if not compare_digest(password_digest(current_password, salt), digest):
+        failures += 1
+        db.execute('UPDATE users SET failures=?,retry_after=? WHERE id=?',
+                   (0 if failures>=5 else failures, time.time()+60 if failures>=5 else 0, user['id']))
+        _audit(db,user['username'],'password_change_failed')
         return 403, {"error": "Kata sandi saat ini salah."}
-    if compare_digest(current_password, new_password):
+    if compare_digest(current_password.encode('utf-8'), new_password.encode('utf-8')):
         return 400, {"error": "Gunakan kata sandi yang berbeda dari kata sandi awal."}
     salt = secrets.token_bytes(24)
     db.execute("UPDATE users SET salt=?,digest=?,must_change_password=0,failures=0,retry_after=0 WHERE id=?",

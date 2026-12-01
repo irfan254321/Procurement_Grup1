@@ -15,7 +15,7 @@ const data={run_id:'run',plans:{plans:[plan]},evaluation:{orders:0,accepted:0,da
 data.pending_count=5;
 const badges=new Map(['director-notice-map','director-notice-floor','director-notice-board','director-notice-portal'].map(id=>[id,node()]));
 const context=vm.createContext({document:{body,hidden:false,createElement:node,querySelector:()=>modal?{}:null},$:id=>badges.get(id)??null,esc:String,rupiah:String,
- floorTable:(title,headers,rows)=>title+JSON.stringify(rows),sessionStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)},
+ floorTable:(title,headers,rows)=>title+JSON.stringify(rows),sessionStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},
  setInterval(fn){callback=fn;},openFloorWorkspace(_,floor){assert.equal(floor,'director');opens++;},
  fetch:async(url,options)=>{
   if(options.method==='POST'){
@@ -59,5 +59,11 @@ vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/director-workspace.j
  data.pending_count=5;await callback();store.delete('biz.floor.auth:director');await callback();
  assert.equal(badges.get('director-notice-portal').hidden,true,'Signing out clears private notification counts.');
  assert.equal(opens,0);
+ store.set('biz.floor.auth:director',JSON.stringify({token:'expired'}));
+ let expiredRequests=0;
+ context.fetch=async()=>{expiredRequests++;return {ok:false,status:403};};
+ await callback();await callback();
+ assert.equal(expiredRequests,1,'Expired sessions must stop notification requests.');
+ assert.equal(store.has('biz.floor.auth:director'),false);
  console.log('Checked executive decisions and count-only notifications: 5 → 3 → 0, logout cleanup, and no automatic popups.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

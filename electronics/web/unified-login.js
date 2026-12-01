@@ -20,7 +20,7 @@ const openUnifiedLogin=(()=>{
   dialog.addEventListener('close',()=>{generation++;revoke(pending);pending=null;form.reset();reset();opener?.focus?.();});
   form.onsubmit=async event=>{
     event.preventDefault();if(busy)return;busy=true;
-    const version=generation,submit=form.querySelector('[type="submit"]');submit.disabled=true;message.textContent='Memeriksa akun…';
+    const version=generation,submit=form.querySelector('[type="submit"]');submit.disabled=true;message.textContent='Memeriksa akun…';message.classList?.add('is-instruction');
     try{
       const changing=!!pending;
       const response=await fetch(changing?'/api/auth/password':'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json',...(changing?{Authorization:'Bearer '+pending.token}:{})},body:JSON.stringify(changing?{current_password:form.elements.password.value,new_password:form.elements.new_password.value}:{username:form.elements.username.value,password:form.elements.password.value,...(company()?{company_slug:company()}:{})})});
@@ -33,14 +33,14 @@ const openUnifiedLogin=(()=>{
       if(session.user.must_change_password){pending=session;extra.hidden=false;form.elements.new_password.required=true;form.elements.username.readOnly=true;submit.textContent='Simpan & lanjutkan';message.textContent='Ganti password awal. Masukkan password saat ini dan password baru.';return;}
       sessionStorage.setItem(destination.key,JSON.stringify(session));pending=null;
       dialog.close();location.assign(destination.path);
-    }catch(error){message.textContent=error.message;}
+    }catch(error){message.classList?.remove('is-instruction');message.textContent=error.message;}
     finally{form.elements.password.value='';form.elements.new_password.value='';busy=false;submit.disabled=false;}
   };
   return button=>{
     if(dialog.open)return;opener=button;message.textContent='';reset();
     const name=document.body?.dataset?.company;
     document.getElementById('site-login-title').textContent=name?'Login '+name:'Masuk ke ruang kerja';
-    const copy=dialog.querySelector?.('.site-login-copy');if(copy)copy.textContent=name?'Khusus akun '+name+'. Menu ruang kerja mengikuti hak akses akun Anda.':'Gunakan akun yang berwenang untuk melanjutkan.';
+    const copy=dialog.querySelector?.('.site-login-copy');if(copy)copy.textContent=name?'Khusus akun '+name+(/[.!?]$/.test(name)?'':'.')+' Menu ruang kerja mengikuti hak akses akun Anda.':'Gunakan akun yang berwenang untuk melanjutkan.';
     dialog.showModal();
   };
 })();

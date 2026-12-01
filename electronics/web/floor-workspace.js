@@ -17,66 +17,87 @@ function floorSectionMenu(panel){
   if(document.body?.dataset?.workspacePortal==='true')$('portal-menu').replaceChildren(menu);else panel.prepend(menu);
   choose(Math.min(Number(panel.dataset.section??0),sections.length-1));
 }
+function renderCompanyWorkspace(panel,data,idr){
+  const ownProduct=p=>(data.catalogue??[]).find(item=>item.sku===p)?.display_name??productLabel(p);
+  panel.innerHTML='<div class="company-workspace-bar"><span class="workspace-badge">'+(data.online?'Operasional online':'Operasional offline')+'</span><button type="button" id="own-company-toggle">'+(data.online?'Tutup perusahaan':'Aktifkan perusahaan')+'</button></div>'+
+    ((data.catalogue??[]).length?floorTable('Katalog & harga perusahaan',['Kategori','Merek','Model','Harga / unit','Ketentuan'],data.catalogue.map(p=>[p.category,p.brand,p.model,idr(p.unit_price_idr),p.price_basis])):'')+
+    (data.supplier?floorTable('Persediaan perusahaan',['Produk','Unit'],Object.entries(data.supplier.stock??{}).map(([p,q])=>[ownProduct(p),q])):'')+
+    floorTable('Jadwal kiriman perusahaan',['PO','Produk','Unit','ETA','Status'],data.schedule.map(o=>[o.order_key??o.cycle,o.product_label??ownProduct(o.product),o.quantity??o.units,o.eta_day==null?'—':'Hari '+o.eta_day,o.gps_iot_status]))+
+    floorTable('Riwayat perusahaan',['RFQ','Jenis','Giliran','Aksi'],data.rounds.map(r=>[r.cycle,r.kind,r.tick,r.action??r.shipment??'Penawaran']));
+  panel.querySelector('#own-company-toggle').onclick=async event=>{
+    const button=event.currentTarget;button.disabled=true;
+    try{
+      const session=JSON.parse(sessionStorage.getItem('biz.company.auth:'+data.company)??'null');
+      const response=await fetch('/api/companies/'+data.company+'/availability',{method:'POST',headers:{Authorization:'Bearer '+session?.token,'Content-Type':'application/json'},body:JSON.stringify({online:!data.online})});
+      if(!response.ok)throw new Error('Status belum dapat diubah. Masuk kembali dengan akun perusahaan ini.');
+      renderFloorData(panel,{...data,online:!data.online});
+    }catch(error){button.textContent=error.message;button.disabled=false;}
+  };
+  floorSectionMenu(panel);return;
+}
+
+function renderProcurementWorkspace(panel,data,daily,idr){
+  const previous=panel.querySelector('#workspace-plans select')?.value;
+  const latest=data.plans.plans[0],stage=latest?.human_approval?5:latest?.finance?4:latest?.carrier_quotes?.length?3:latest?.allocation?.length?2:latest?.offers?.length?1:0;
+  panel.innerHTML='<p class="workspace-kicker">DIISI OTOMATIS OLEH AGENT PENGADAAN</p><ol class="workspace-steps">'+['Kebutuhan','Penawaran','Alokasi','Ekspedisi','Keuangan','Diajukan'].map((label,i)=>'<li class="'+(i<stage?'complete':i===stage?'current':'')+'">'+esc(label)+'</li>').join('')+'</ol><nav class="workspace-tabs"><button data-view="plans">Rencana otomatis</button><button data-view="supply">Pasokan & pengiriman</button><button data-view="analytics">Analitik & memori</button></nav><div id="workspace-plans"></div><div id="workspace-supply" hidden></div><div id="workspace-analytics" hidden></div>';
+  renderProcurementPlans(panel.querySelector('#workspace-plans'),{...data.plans,active_rfq:previous??data.plans.active_rfq},null);
+  const supply=panel.querySelector('#workspace-supply');
+  const cataloguePanel=document.createElement('div');cataloguePanel.id='workspace-catalogue';cataloguePanel.hidden=true;panel.append(cataloguePanel);
+  const workspaceTabs=panel.querySelector('.workspace-tabs');
+  const catalogueTab=document.createElement('button');catalogueTab.type='button';catalogueTab.dataset.view='catalogue';catalogueTab.textContent='Katalog & harga';workspaceTabs.append(catalogueTab);
+  cataloguePanel.innerHTML='<p class="workspace-empty">Harga katalog menjadi acuan negosiasi; harga kesepakatan tersedia pada rencana dan riwayat penawaran. Pengadaan membeli dari pemasok, BIZ Store menjual kepada pelanggan.</p>'+
+    floorTable('Harga jual BIZ',['Kategori','Merek','Model','Harga / unit','PPN'],(data.catalogue??[]).map(p=>[p.category,p.brand,p.model,idr(p.unit_price_idr),'Termasuk 11%']))+
+    floorTable('Harga katalog masing-masing pemasok',['Pemasok','Kategori','Merek','Model','Harga / unit','PPN & ongkir'],(data.supplier_catalogue??[]).map(p=>[p.company,p.category,p.brand,p.model,idr(p.unit_price_idr),'Belum termasuk']));
+  supply.innerHTML=floorTable('Kapasitas pemasok',['Pemasok','Kapasitas','Lead time','Risiko'],Object.entries(data.suppliers).map(([n,s])=>[n,s.capacity_remaining,s.lead_days,s.late_probability==null?'—':percent(s.late_probability)]))+
+    floorTable('Stok pemasok',['Pemasok','Produk','Unit'],Object.entries(data.suppliers).flatMap(([n,s])=>Object.entries(s.stock??{}).map(([p,q])=>[n,productLabel(p),q])))+
+    floorTable('Pembagian pesanan dan kiriman',['PO','Pemasok','Produk','Unit','Ekspedisi','Rute','ETA','Status'],data.orders.map(o=>[o.id,o.vendor,o.product_label??o.product,o.quantity,o.route?.carrier,o.route?.path?.join(' → '),o.arrival_day,o.status]));
+  const dailyPanel=document.createElement('div');dailyPanel.innerHTML=daily;panel.querySelector('#workspace-plans').append(dailyPanel);
+  const analytics=panel.querySelector('#workspace-analytics');
+  const show=async view=>{
+    panel.dataset.tab=view;panel.querySelector('#workspace-plans').hidden=view!=='plans';supply.hidden=view!=='supply';analytics.hidden=view!=='analytics';cataloguePanel.hidden=view!=='catalogue';
+    workspaceTabs.querySelectorAll('[data-view]').forEach(button=>{button.classList.toggle('is-active',button.dataset.view===view);button.setAttribute('aria-pressed',String(button.dataset.view===view));});
+    if(view!=='analytics')return;
+    analytics.textContent='Memuat analitik Pengadaan…';
+    try{
+      const session=JSON.parse(sessionStorage.getItem('biz.floor.auth:procurement')??'null');
+      const responses=await Promise.all(['/api/control-tower','/api/memory/procurement'].map(url=>fetch(url,{headers:{Authorization:'Bearer '+session?.token},cache:'no-store'})));
+      if(responses.some(r=>!r.ok))throw new Error('Masuk kembali menggunakan akun Pengadaan.');
+      const [tower,memory]=await Promise.all(responses.map(r=>r.json()));
+      if(!panel.isConnected||sessionStorage.getItem('biz.floor.auth:procurement')!==JSON.stringify(session))return;
+      analytics.innerHTML=floorTable('GS1 EPCIS',['EPC','Langkah','Disposisi','Sumber','Hari'],tower.epcis_events.map(e=>[e.epc_id,e.biz_step,e.disposition_code,e.source_system,e.day]))+
+        floorTable('Anomali',['Kode','Subjek','Keparahan','Alasan'],tower.anomaly_alerts.map(e=>[e.code,e.subject,e.severity,e.reason]))+
+        floorTable('Vendor scorecard',['Vendor','Tepat waktu (OTD)','Barang rusak','Risiko posterior','Grade'],tower.scorecards.map(s=>[s.vendor,...[s.otd,s.defect_rate,s.posterior_risk].map(v=>v==null?'—':percent(v)),s.grade]))+
+        floorTable('Memori Agent Pengadaan',['Giliran','Subjek','Keputusan','Alasan'],memory.memory.map(m=>[m.tick,m.subject,m.decision,m.reason]));
+    }catch(error){analytics.textContent=error.message;}
+  };
+  show(panel.dataset.tab??'plans');
+  workspaceTabs.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>show(b.dataset.view));
+  if(document.body?.dataset?.workspacePortal==='true')$('portal-menu').replaceChildren(workspaceTabs);
+  return;
+}
+
+function renderFinanceWorkspace(panel,data,money){
+  const f=data.finance, b=f.balance_sheet, period=f.profit_report.periods.at(-1)??{};
+  panel.innerHTML=floorTable('Kas & anggaran',['Pos','Nilai'],[['Kas',money(f.cash)],['Dana pengadaan',money(f.fund)],['Dicadangkan',money(f.reserved)],['Laba kotor · bulan '+(period.month??'—'),money(period.gross_profit)],['Laba bersih · bulan '+(period.month??'—'),money(period.net_profit)]])+
+    floorTable('Neraca',['Pos','Nilai'],[['Aset',money(b.total_assets)],['Liabilitas',money(b.total_liabilities)],['Ekuitas',money(b.equity)]])+
+    floorTable('Faktur & pembayaran',['PO','Vendor','Tagihan','PPN','Status'],data.invoices.map(o=>[o.id,o.vendor,money(o.invoice),money(o.vat),o.status]))+
+    floorTable('Pemeriksaan kelayakan',['RFQ','Produk','Tagihan','Kas / anggaran / margin'],(f.checks??[]).map(c=>[c.rfq,c.product,money(c.finance?.invoice),Object.entries(c.finance?.checks??{}).map(([k,v])=>k+': '+(v?'memenuhi':'kurang')).join(' · ')]))+
+    floorTable('Laba rugi per periode',['Bulan','Pendapatan','HPP','Beban usaha','Laba bersih'],f.profit_report.periods.map(p=>[p.month,money(p.sales),money(p.cogs),money(p.operating_expenses),money(p.net_profit)]))+
+    floorTable('Arus kas',['Bulan','Kas awal','Penerimaan pelanggan','Pembayaran pemasok','Beban usaha','Kas akhir'],(f.cash_flow?.periods??[]).map(p=>[p.month,money(p.opening_cash),money(p.customer_receipts),money(p.supplier_payments),money(p.operating_payments),money(p.closing_cash)]))+
+    (f.cash_flow?.legacy_categories_before_tick!=null?'<p class="workspace-empty" role="note">Kategori arus kas sebelum giliran '+esc(f.cash_flow.legacy_categories_before_tick)+' memakai pencatatan lama dan perlu rekonsiliasi. Saldo historis dipertahankan.</p>':'');
+}
+
 function renderFloorData(panel,data){
   const daily=floorTable('Permintaan harian · BIZ Store',['Hari','Produk','Diminta awal','Terjual','Gagal stok','Pengganti masuk / keluar','Status'],(data.daily_demand??[]).map(r=>[r.day,r.label,r.requested,r.sold,r.unfilled,(r.substituted_in??0)+' / '+(r.substituted_out??0),r.closed?'Selesai':'Sementara']));
   const money=v=>v==null?'—':rupiah(v);
   const idr=v=>v==null?'—':new Intl.NumberFormat('id-ID',{style:'currency',currency:'IDR',maximumFractionDigits:0}).format(v);
   if(data.floor==='company'){
-    const ownProduct=p=>(data.catalogue??[]).find(item=>item.sku===p)?.display_name??productLabel(p);
-    panel.innerHTML='<div class="company-workspace-bar"><span class="workspace-badge">'+(data.online?'Operasional online':'Operasional offline')+'</span><button type="button" id="own-company-toggle">'+(data.online?'Tutup perusahaan':'Aktifkan perusahaan')+'</button></div>'+
-      ((data.catalogue??[]).length?floorTable('Katalog & harga perusahaan',['Kategori','Merek','Model','Harga / unit','Ketentuan'],data.catalogue.map(p=>[p.category,p.brand,p.model,idr(p.unit_price_idr),p.price_basis])):'')+
-      (data.supplier?floorTable('Persediaan perusahaan',['Produk','Unit'],Object.entries(data.supplier.stock??{}).map(([p,q])=>[ownProduct(p),q])):'')+
-      floorTable('Jadwal kiriman perusahaan',['PO','Produk','Unit','ETA','Status'],data.schedule.map(o=>[o.order_key??o.cycle,o.product_label??ownProduct(o.product),o.quantity??o.units,o.eta_day==null?'—':'Hari '+o.eta_day,o.gps_iot_status]))+
-      floorTable('Riwayat perusahaan',['RFQ','Jenis','Giliran','Aksi'],data.rounds.map(r=>[r.cycle,r.kind,r.tick,r.action??r.shipment??'Penawaran']));
-    panel.querySelector('#own-company-toggle').onclick=async event=>{
-      const button=event.currentTarget;button.disabled=true;
-      try{
-        const session=JSON.parse(sessionStorage.getItem('biz.company.auth:'+data.company)??'null');
-        const response=await fetch('/api/companies/'+data.company+'/availability',{method:'POST',headers:{Authorization:'Bearer '+session?.token,'Content-Type':'application/json'},body:JSON.stringify({online:!data.online})});
-        if(!response.ok)throw new Error('Status belum dapat diubah. Masuk kembali dengan akun perusahaan ini.');
-        renderFloorData(panel,{...data,online:!data.online});
-      }catch(error){button.textContent=error.message;button.disabled=false;}
-    };
-    floorSectionMenu(panel);return;
+    renderCompanyWorkspace(panel,data,idr);
+    return;
   }
   if(data.floor==='director'){renderDirectorWorkspace(panel,data);return;}
   if(data.floor==='procurement'){
-    const previous=panel.querySelector('#workspace-plans select')?.value;
-    const latest=data.plans.plans[0],stage=latest?.human_approval?5:latest?.finance?4:latest?.carrier_quotes?.length?3:latest?.allocation?.length?2:latest?.offers?.length?1:0;
-    panel.innerHTML='<p class="workspace-kicker">DIISI OTOMATIS OLEH AGENT PENGADAAN</p><ol class="workspace-steps">'+['Kebutuhan','Penawaran','Alokasi','Ekspedisi','Keuangan','Diajukan'].map((label,i)=>'<li class="'+(i<stage?'complete':i===stage?'current':'')+'">'+esc(label)+'</li>').join('')+'</ol><nav class="workspace-tabs"><button data-view="plans">Rencana otomatis</button><button data-view="supply">Pasokan & pengiriman</button><button data-view="analytics">Analitik & memori</button></nav><div id="workspace-plans"></div><div id="workspace-supply" hidden></div><div id="workspace-analytics" hidden></div>';
-    renderProcurementPlans(panel.querySelector('#workspace-plans'),{...data.plans,active_rfq:previous??data.plans.active_rfq},null);
-    const supply=panel.querySelector('#workspace-supply');
-    const cataloguePanel=document.createElement('div');cataloguePanel.id='workspace-catalogue';cataloguePanel.hidden=true;panel.append(cataloguePanel);
-    const workspaceTabs=panel.querySelector('.workspace-tabs');
-    const catalogueTab=document.createElement('button');catalogueTab.type='button';catalogueTab.dataset.view='catalogue';catalogueTab.textContent='Katalog & harga';workspaceTabs.append(catalogueTab);
-    cataloguePanel.innerHTML='<p class="workspace-empty">Harga katalog menjadi acuan negosiasi; harga kesepakatan tersedia pada rencana dan riwayat penawaran. Pengadaan membeli dari pemasok, BIZ Store menjual kepada pelanggan.</p>'+
-      floorTable('Harga jual BIZ',['Kategori','Merek','Model','Harga / unit','PPN'],(data.catalogue??[]).map(p=>[p.category,p.brand,p.model,idr(p.unit_price_idr),'Termasuk 11%']))+
-      floorTable('Harga katalog masing-masing pemasok',['Pemasok','Kategori','Merek','Model','Harga / unit','PPN & ongkir'],(data.supplier_catalogue??[]).map(p=>[p.company,p.category,p.brand,p.model,idr(p.unit_price_idr),'Belum termasuk']));
-    supply.innerHTML=floorTable('Kapasitas pemasok',['Pemasok','Kapasitas','Lead time','Risiko'],Object.entries(data.suppliers).map(([n,s])=>[n,s.capacity_remaining,s.lead_days,s.late_probability==null?'—':percent(s.late_probability)]))+
-      floorTable('Stok pemasok',['Pemasok','Produk','Unit'],Object.entries(data.suppliers).flatMap(([n,s])=>Object.entries(s.stock??{}).map(([p,q])=>[n,productLabel(p),q])))+
-      floorTable('Pembagian pesanan dan kiriman',['PO','Pemasok','Produk','Unit','Ekspedisi','Rute','ETA','Status'],data.orders.map(o=>[o.id,o.vendor,o.product_label??o.product,o.quantity,o.route?.carrier,o.route?.path?.join(' → '),o.arrival_day,o.status]));
-    const dailyPanel=document.createElement('div');dailyPanel.innerHTML=daily;panel.querySelector('#workspace-plans').append(dailyPanel);
-    const analytics=panel.querySelector('#workspace-analytics');
-    const show=async view=>{
-      panel.dataset.tab=view;panel.querySelector('#workspace-plans').hidden=view!=='plans';supply.hidden=view!=='supply';analytics.hidden=view!=='analytics';cataloguePanel.hidden=view!=='catalogue';
-      workspaceTabs.querySelectorAll('[data-view]').forEach(button=>{button.classList.toggle('is-active',button.dataset.view===view);button.setAttribute('aria-pressed',String(button.dataset.view===view));});
-      if(view!=='analytics')return;
-      analytics.textContent='Memuat analitik Pengadaan…';
-      try{
-        const session=JSON.parse(sessionStorage.getItem('biz.floor.auth:procurement')??'null');
-        const responses=await Promise.all(['/api/control-tower','/api/memory/procurement'].map(url=>fetch(url,{headers:{Authorization:'Bearer '+session?.token},cache:'no-store'})));
-        if(responses.some(r=>!r.ok))throw new Error('Masuk kembali menggunakan akun Pengadaan.');
-        const [tower,memory]=await Promise.all(responses.map(r=>r.json()));
-        if(!panel.isConnected||sessionStorage.getItem('biz.floor.auth:procurement')!==JSON.stringify(session))return;
-        analytics.innerHTML=floorTable('GS1 EPCIS',['EPC','Langkah','Disposisi','Sumber','Hari'],tower.epcis_events.map(e=>[e.epc_id,e.biz_step,e.disposition_code,e.source_system,e.day]))+
-          floorTable('Anomali',['Kode','Subjek','Keparahan','Alasan'],tower.anomaly_alerts.map(e=>[e.code,e.subject,e.severity,e.reason]))+
-          floorTable('Vendor scorecard',['Vendor','Tepat waktu (OTD)','Barang rusak','Risiko posterior','Grade'],tower.scorecards.map(s=>[s.vendor,...[s.otd,s.defect_rate,s.posterior_risk].map(v=>v==null?'—':percent(v)),s.grade]))+
-          floorTable('Memori Agent Pengadaan',['Giliran','Subjek','Keputusan','Alasan'],memory.memory.map(m=>[m.tick,m.subject,m.decision,m.reason]));
-      }catch(error){analytics.textContent=error.message;}
-    };
-    show(panel.dataset.tab??'plans');
-    workspaceTabs.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>show(b.dataset.view));
-    if(document.body?.dataset?.workspacePortal==='true')$('portal-menu').replaceChildren(workspaceTabs);
+    renderProcurementWorkspace(panel,data,daily,idr);
     return;
   }
   if(data.floor==='seller')panel.innerHTML=floorTable('Etalase',['Merek','Model / produk','Unit','Harga jual · termasuk PPN 11%'],data.products.map(p=>[p.brand??'—',p.model??p.display_name??p.name,p.units,idr(p.retail_idr)]))+
@@ -88,14 +109,7 @@ function renderFloorData(panel,data){
   if(data.floor==='deal')panel.innerHTML=floorTable('Jadwal negosiasi',['RFQ','Mitra','Tahap','Hari','Status'],data.schedule.map(s=>[s.cycle,s.partner,s.stage,s.day,s.state??s.status]))+
     floorTable('Putaran penawaran',['RFQ','Vendor','Putaran','Aksi','Harga','Alasan'],data.rounds.map(r=>[r.cycle,r.vendor,r.round,r.action,money(r.amount),r.reason]));
   if(data.floor==='finance'){
-    const f=data.finance, b=f.balance_sheet, period=f.profit_report.periods.at(-1)??{};
-    panel.innerHTML=floorTable('Kas & anggaran',['Pos','Nilai'],[['Kas',money(f.cash)],['Dana pengadaan',money(f.fund)],['Dicadangkan',money(f.reserved)],['Laba kotor · bulan '+(period.month??'—'),money(period.gross_profit)],['Laba bersih · bulan '+(period.month??'—'),money(period.net_profit)]])+
-      floorTable('Neraca',['Pos','Nilai'],[['Aset',money(b.total_assets)],['Liabilitas',money(b.total_liabilities)],['Ekuitas',money(b.equity)]])+
-      floorTable('Faktur & pembayaran',['PO','Vendor','Tagihan','PPN','Status'],data.invoices.map(o=>[o.id,o.vendor,money(o.invoice),money(o.vat),o.status]))+
-      floorTable('Pemeriksaan kelayakan',['RFQ','Produk','Tagihan','Kas / anggaran / margin'],(f.checks??[]).map(c=>[c.rfq,c.product,money(c.finance?.invoice),Object.entries(c.finance?.checks??{}).map(([k,v])=>k+': '+(v?'memenuhi':'kurang')).join(' · ')]))+
-      floorTable('Laba rugi per periode',['Bulan','Pendapatan','HPP','Beban usaha','Laba bersih'],f.profit_report.periods.map(p=>[p.month,money(p.sales),money(p.cogs),money(p.operating_expenses),money(p.net_profit)]))+
-      floorTable('Arus kas',['Bulan','Kas awal','Penerimaan pelanggan','Pembayaran pemasok','Beban usaha','Kas akhir'],(f.cash_flow?.periods??[]).map(p=>[p.month,money(p.opening_cash),money(p.customer_receipts),money(p.supplier_payments),money(p.operating_payments),money(p.closing_cash)]))+
-      (f.cash_flow?.legacy_categories_before_tick!=null?'<p class="workspace-empty" role="note">Kategori arus kas sebelum giliran '+esc(f.cash_flow.legacy_categories_before_tick)+' memakai pencatatan lama dan perlu rekonsiliasi. Saldo historis dipertahankan.</p>':'');
+    renderFinanceWorkspace(panel,data,money);
   }
   floorSectionMenu(panel);
 }

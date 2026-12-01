@@ -106,8 +106,8 @@ class ControlTowerTests(unittest.TestCase):
             self.assertEqual(rows[0]['role'],role)
         self.assertEqual(self.request("/api/memory/unknown")[0],404)
         private="/api/companies/jne/negotiations"
-        self.assertEqual(self.request(private)[0],503)
-        self.assertEqual(self.request("/api/companies/jne/access",{"password":"test-pass-123","setup":True})[0],503)
+        self.assertEqual(self.request(private)[0],401)
+        self.assertEqual(self.request("/api/companies/jne/access",{"password":"test-pass-123","setup":True})[0],403)
         self.request("/api/companies/jne/availability", {"online": True})
         self.assertEqual(self.request("/api/companies/jne/access",{"password":"test-pass-123","setup":True})[0],403)
         token=self.login_user("admin.jne")

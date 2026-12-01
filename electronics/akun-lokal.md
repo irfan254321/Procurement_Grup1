@@ -20,7 +20,7 @@ password, dan riwayatnya saat kode diperbarui.
 | J&T Cargo | `admin.jt-cargo` | `jnt12345` |
 | Pos Logistik Indonesia | `admin.pos-logistik` | `poslogistik12345` |
 | Pengaturan simulasi | `simulator` | `simulator12345` |
-
+3
 Login melalui website perusahaan yang sesuai. Semua akun BIZ memakai tombol Login
 yang sama di `/biz/`, kemudian diarahkan ke lantai pemilik akun. Akun simulator masuk
 melalui Pengaturan simulasi di distrik. `admin.biz` sudah tidak aktif.

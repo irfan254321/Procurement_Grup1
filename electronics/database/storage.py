@@ -8,6 +8,8 @@ def connect(path):
 
 
 def create_schema(db):
+    db.execute('''CREATE TABLE IF NOT EXISTS finance_action_audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT, actor TEXT, tick INTEGER, day INTEGER, payload TEXT)''')
     db.execute("""CREATE TABLE IF NOT EXISTS procurement_approval_audit (
         id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT, rfq TEXT, revision INTEGER,
         actor TEXT, action TEXT, tick INTEGER, day INTEGER, payload TEXT)""")
@@ -50,11 +52,26 @@ def read_world(db):
     return json.loads(db.execute("SELECT state FROM world WHERE id=1").fetchone()[0])
 
 
+def _save_daily_demand(db, world, run_id):
+    saved = {(day, sku): payload for day, sku, payload in db.execute(
+        'SELECT day,sku,payload FROM daily_demand WHERE run_id=?', (run_id,))}
+    for row in world.get("daily_demand", {}).values():
+        payload = json.dumps(row)
+        if saved.get((row['day'], row['sku'])) != payload:
+            db.execute("INSERT OR REPLACE INTO daily_demand VALUES (?,?,?,?)",
+                       (run_id, row["day"], row["sku"], payload))
+
+
+def _save_demand_events(db, world, run_id):
+    for event in world.pop("demand_events", []):
+        db.execute("INSERT INTO demand_events VALUES (?,?,?,?,?,?)",
+                   (run_id, event["tick"], event["sku"], event["kind"], event.get("customer"), json.dumps(event)))
+
+
 def save_world(db, world):
+    """Persist observations and world state in the caller's transaction."""
     if "calendar" in world:
-        run=world.get("run_id", "legacy")
-        for row in world.get("daily_demand",{}).values():
-            db.execute("INSERT OR REPLACE INTO daily_demand VALUES (?,?,?,?)",(run,row["day"],row["sku"],json.dumps(row)))
-        for event in world.pop("demand_events",[]):
-            db.execute("INSERT INTO demand_events VALUES (?,?,?,?,?,?)",(run,event["tick"],event["sku"],event["kind"],event.get("customer"),json.dumps(event)))
+        run_id = world.get("run_id", "legacy")
+        _save_daily_demand(db, world, run_id)
+        _save_demand_events(db, world, run_id)
     db.execute("INSERT OR REPLACE INTO world (id,state) VALUES (1,?)", (json.dumps(world),))

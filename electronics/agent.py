@@ -2,10 +2,12 @@ import json
 import os
 import re
 import socket
+import sqlite3
 import sys
 from contextlib import ExitStack
 from threading import Thread
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from http_support import HTTPResponseMixin, ExclusiveHTTPServer, buffer_request_body, read_json_body
 from random import SystemRandom
 from urllib.parse import urlsplit
 
@@ -15,6 +17,7 @@ from agents.orchestrator import run_turn
 from agents.availability import change_availability, online
 from database import company_access, operations, storage, accounts, sessions, director, floors
 import simulation_clock
+import world_state
 import auth_api
 auth_api.server = sys.modules[__name__]
 from database.agent_memory import AgentMemory
@@ -101,113 +104,23 @@ def initialize():
 
 
 def new_world(mode="auto", *, rng=None, calendar_enabled=True):
-    opening = (rng or SystemRandom()).choice(OPENINGS) if mode == "auto" else mode
-    # The constrained opening needs to cover less than a first laptop restock
-    # under the lower static SKU prices, while other openings keep their budgets.
-    cash_multiplier = {"healthy": 250, "supply": 250, "cash": 9.5}.get(opening, 50)
-    cash = round(sum(item["reference"] for item in REFERENCE_CATALOG) * cash_multiplier, 2)
-    world = {"director_approval_version": 1, "tick": 0, "cash": cash, "payroll": round(cash*.20,2), "operations": round(cash*.10,2),
-            "reserve": round(cash*.10,2), "fund": round(cash*.45,2), "sales": 0, "reinvested": 0,
-            "cogs": 0, "reserved": 0, "mode": mode, "opening": opening, "last_sale": None, "last_purchase": None,
-            "products": opening_products(CATALOG, opening), "store_catalog_version": CATALOG_VERSION,
-            "scene": "stock", "phase": "buyer", "case": None, "history": [],
-            "queue": [], "restock_requests": {}, "restock_holds": {}, "customer_count": 0,
-            "customer_results": [], "company_availability": {}}
-    init_supply(world, CATALOG)
-    if opening == "supply":
-        world["restock_requests"]["Laptop"] = {
-            "product": "Laptop", "quantity": 0, "buy": False,
-            "demand": 30, "deadline_days": 4,
-        }
-    initialize_finance(world)
-    from agents.calendar import initialize
-    if calendar_enabled:initialize(world)
-    else:world["calendar_mode"]="legacy"
-    return world
+    """Compatibility entry point; callers retain the same arguments and result."""
+    return world_state.create_world(
+        mode, catalog=CATALOG, reference_catalog=REFERENCE_CATALOG, openings=OPENINGS,
+        rng=rng, calendar_enabled=calendar_enabled,
+    )
 
 
 def load_world(db):
-    world = storage.read_world(db)
-    from agents.fulfillment import reconnect
-    reconnect(world)
-    customer_state(world)
-    initialize_finance(world)
-    migrate_supplier_catalog(world)
-    world.setdefault("company_availability", {})
-    # JSON stores equal objects independently. Reconnect the active batch by ID.
-    case, purchase = world.get("case") or {}, world.get("last_purchase") or {}
-    if case.get("batch_id") and case["batch_id"] == purchase.get("batch_id"):
-        case["orders"] = purchase["orders"]
-    for event in world["history"] if "supplier_history_format" not in world else []:
-        for target, key in [(event, "detail"), (event.get("meeting", {}).get("event", {}), "reason")]:
-            if key in target:
-                message = target[key].replace("Â·", "·").replace("Ã—", "×").replace("â†’", "→")
-                target[key] = re.sub(
-                    r"(?<![\w.,])(-?\d+\.\d{2})(?![\d,])",
-                    lambda match: rupiah(float(match[1])), message
-                )
-    world["supplier_history_format"] = 1
-    return world
+    return world_state.restore_world(db, migrate=migrate_supplier_catalog)
 
 
 def migrate_supplier_catalog(world):
-    catalog_migrated = migrate_store_catalog(world, CATALOG)
-    if catalog_migrated and world.get("suppliers"):
-        ensure_supplier_stock(world, CATALOG)
-    case = world.get("case") or {}
-    candidates = case.get("candidates", [])
-    offers = case.get("offers", [])
-    orders = case.get("orders", [])
-    removed_vendor = case.get("vendor") == RETIRED_SUPPLIER
-    removed_candidate = any(item.get("name") == RETIRED_SUPPLIER for item in candidates)
-    removed_offer = any(item.get("vendor") == RETIRED_SUPPLIER for item in offers)
-    removed_order = any(item.get("vendor") == RETIRED_SUPPLIER for item in orders)
-    retired_in_catalog = any(v.get("name")==RETIRED_SUPPLIER for p in world["products"] for v in p["vendors"])
-    retired_in_history = any(RETIRED_SUPPLIER in str(world.get(key)) for key in ("history","purchase_orders","last_purchase"))
-    if world.get("supply_version") == SUPPLY_VERSION and not (
-            removed_vendor or removed_candidate or removed_offer or removed_order or retired_in_catalog or retired_in_history
-            or RETIRED_SUPPLIER in world.get("suppliers",{})):
-        return catalog_migrated
-
-    catalog = {product["name"]: product for product in CATALOG}
-    for product in world["products"]:
-        current = catalog.get(product["name"])
-        if current:
-            product.update(reference=current["reference"], vendors=current["vendors"])
-        else:
-            product["vendors"] = [item for item in product["vendors"] if item["name"] != RETIRED_SUPPLIER]
-
-    # Keep reservations and invoice history. Only uncommitted plans can be requoted.
-    phase = world["phase"]
-    negotiating = phase in ("vendor_open", "counter", "vendor_reply", "vendor_result", "compare", "deal")
-    if (negotiating and (removed_candidate or removed_offer or removed_vendor) or
-            phase in ("carrier_quote", "finance") and (removed_vendor or removed_order)):
-        world["case"] = {key: case[key] for key in
-                         ("product", "quantity", "buy", "restock", "demand", "deadline_days") if key in case}
-        world["phase"] = "procurement"
-    elif case:
-        if "candidates" in case:
-            case["candidates"] = [item for item in case["candidates"] if item["name"] != RETIRED_SUPPLIER]
-        if "offers" in case:
-            case["offers"] = [item for item in case["offers"] if item["vendor"] != RETIRED_SUPPLIER]
-
-    init_supply(world, CATALOG)
-    world["suppliers"].pop(RETIRED_SUPPLIER,None)
-    world.get("company_availability",{}).pop(RETIRED_SUPPLIER,None)
-    archive_supplier_labels(world)
-    return True
+    return world_state.migrate_supplier_catalog(world, CATALOG)
 
 
 def archive_supplier_labels(value):
-    if isinstance(value, str):
-        return value.replace(RETIRED_SUPPLIER, ARCHIVED_SUPPLIER)
-    if isinstance(value, dict):
-        for key, item in value.items():
-            value[key] = archive_supplier_labels(item)
-    elif isinstance(value, list):
-        for index, item in enumerate(value):
-            value[index] = archive_supplier_labels(item)
-    return value
+    return world_state.archive_supplier_labels(value)
 
 
 def predict(role, vector):
@@ -243,25 +156,11 @@ def _company_endpoint(segments):
     return None
 
 
-class Handler(BaseHTTPRequestHandler):
-    def send_data(self, body, mime="application/json", status=200):
-        if mime == "application/json":
-            body = json.dumps(body,ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type",mime+"; charset=utf-8")
-        self.send_header("Cache-Control","no-store")
-        self.send_header("Content-Length",str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def redirect_site(self, target):
-        self.send_response(302)
-        self.send_header("Location", target)
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", "0")
-        self.end_headers()
-
+class Handler(HTTPResponseMixin, BaseHTTPRequestHandler):
     def do_GET(self):
+        if urlsplit(self.path).path == '/favicon.ico':
+            self.send_data(b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#193e33"/><text x="4" y="22" fill="#e1ff84" font-size="17" font-family="sans-serif">BIZ</text></svg>',mime='image/svg+xml')
+            return
         if auth_api.enforce_site(self):
             return
         if auth_api.get(self):
@@ -323,7 +222,10 @@ class Handler(BaseHTTPRequestHandler):
         elif company := _company_endpoint(segments):
             self.send_company_data(*company)
         else:
-            self.send_data({"error":"Halaman tidak tersedia."},status=404)
+            if path.startswith('/api/'):
+                self.send_data({"error":"Halaman tidak tersedia."},status=404)
+            else:
+                self.send_data(b'<!doctype html><html lang="id"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Halaman tidak ditemukan | BIZ District</title><body style="margin:0;background:#f6f4eb;color:#193e33;font-family:system-ui;padding:12vw"><main><p>BIZ DISTRICT / 404</p><h1>Halaman tidak ditemukan.</h1><p>Gunakan menu perusahaan untuk membuka ruang kerja sesuai akun Anda.</p><a href="/district/" style="display:inline-block;padding:14px 22px;background:#193e33;color:white;border-radius:8px">Kembali ke distrik</a></main></body></html>',mime='text/html',status=404)
 
     def send_memory(self, role):
         if role is not None and role != "orchestrator" and role not in AGENTS:
@@ -350,12 +252,28 @@ class Handler(BaseHTTPRequestHandler):
                 db.execute("BEGIN")
             world = load_world(db)
             enabled = online(world, COMPANY_NAMES[slug])
+            if command != 'status':
+                try:
+                    if slug != 'biz':
+                        auth_api.identity(db, self, company=slug)
+                    elif command == 'access':
+                        auth_api.identity(db, self)
+                    else:
+                        required = {'director':'director','finance':'finance','procurement-plans':'procurement','negotiations':'deal'}[command]
+                        user = accounts.principal(db, auth_api.authorization(self))
+                        if command == 'procurement-plans' and user and user.get('floor_slug') == 'director':
+                            required = 'director'
+                        auth_api.floor_identity(db, self, required)
+                except PermissionError as error:
+                    self.send_data({'error': str(error)}, status=403 if auth_api.authorization(self) else 401)
+                    return
             if command == "status":
                 self.send_data({"company": COMPANY_NAMES[slug], "online": enabled, "day": world.get("day", 0)})
             elif not enabled:
                 self.send_data({"error": "Perusahaan sedang offline."}, status=503)
             elif command == "access":
-                self.send_data({"configured": company_access.configured(db, slug)})
+                self.send_data({"configured": bool(db.execute(
+                    'SELECT 1 FROM users WHERE company_slug=? AND active=1 LIMIT 1',(slug,)).fetchone())})
             elif slug == 'biz':
                 required = {'director':'director', 'finance':'finance', 'procurement-plans':'procurement', 'negotiations':'deal'}[command]
                 try:
@@ -385,6 +303,8 @@ class Handler(BaseHTTPRequestHandler):
                 })
 
     def do_POST(self):
+        if not buffer_request_body(self, MAX_JSON_BODY_BYTES):
+            return
         if auth_api.enforce_site(self):
             return
         if auth_api.post(self):
@@ -420,10 +340,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_data(auth_api.world_view(db, self, world))
 
     def read_json_body(self, invalid_length):
-        length = int(self.headers.get("Content-Length", 0))
-        if not 0 < length <= MAX_JSON_BODY_BYTES:
-            raise ValueError(invalid_length)
-        return json.loads(self.rfile.read(length))
+        return read_json_body(self, invalid_length, MAX_JSON_BODY_BYTES)
 
     def company_action(self, slug, command):
         if slug == "biz" and command == "procurement-plans":
@@ -447,9 +364,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         with connect() as db, db:
             db.execute("BEGIN IMMEDIATE")
-            if command == "access" and not online(load_world(db), COMPANY_NAMES[slug]):
-                status, body = 503, {"error": "Perusahaan sedang offline."}
-            elif command == "access":
+            if command == "access":
                 if data.get("setup"):
                     status, body = 403, {"error": "Gunakan akun perusahaan dari dokumen akun lokal."}
                 else:
@@ -482,22 +397,29 @@ class Handler(BaseHTTPRequestHandler):
         self.send_data(body,status=status)
 
     def finance_action(self):
+        if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
+            self.send_data({'error': 'Gunakan data JSON.'}, status=400)
+            return
         with connect() as db, db:
             db.execute("BEGIN IMMEDIATE")
             user = accounts.principal(db, auth_api.authorization(self))
             if not user or user.get("floor_slug") != "finance" or user["company_slug"] != "biz" or user["must_change_password"]:
-                self.send_data({"error": "Masuk dengan kata sandi perusahaan BIZ."}, status=401)
+                self.send_data({"error": "Masuk dengan akun Keuangan BIZ."}, status=403 if user else 401)
                 return
             world = load_world(db)
             try:
                 payload = self.read_json_body("Data keuangan tidak valid.")
                 action = payload.get("action") if isinstance(payload, dict) else None
+                if action in ('expense', 'assessment', 'pay') and os.environ.get('BIZ_MANUAL_FINANCE') != '1':
+                    raise ValueError('Pencatatan beban dan pajak manual BIZ dinonaktifkan. PPN faktur pemasok tetap berjalan.')
                 if action == "expense":
                     record_operating_expense(world, payload)
                 elif action in ("assessment", "pay"):
                     apply_tax_action(world, action, payload)
                 else:
                     raise ValueError("Aksi keuangan tidak tersedia.")
+                db.execute('INSERT INTO finance_action_audit(run_id,actor,tick,day,payload) VALUES (?,?,?,?,?)',
+                           (world.get('run_id'),user['username'],world['tick'],world['day'],json.dumps(payload)))
             except ValueError as error:
                 self.send_data({"error": str(error)}, status=400)
                 return
@@ -537,16 +459,6 @@ class Handler(BaseHTTPRequestHandler):
             self.send_data({**floors.director_plans(db,world),'decision_result':outcome})
 
 
-class ExclusiveHTTPServer(ThreadingHTTPServer):
-    allow_reuse_address = False
-    allow_reuse_port = False
-    request_queue_size = 64
-
-    def server_bind(self):
-        if hasattr(socket,"SO_EXCLUSIVEADDRUSE"):
-            self.socket.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
-        super().server_bind()
-
 if __name__ == "__main__":
     from argparse import ArgumentParser
 
@@ -576,7 +488,8 @@ if __name__ == "__main__":
             print(f"BIZ District tersedia di http://127.0.0.1:{options.port}", flush=True)
             print("Akun awal: " + str(account_document(DB)), flush=True)
             if INITIAL_CREDENTIALS:
-                print("Mode password awal: " + accounts.password_mode() + "; wajib diganti saat login pertama.", flush=True)
+                print("Mode password awal: " + accounts.password_mode() +
+                      ("; wajib diganti saat login pertama." if accounts.password_mode() == 'random' else "; akun demo siap digunakan."), flush=True)
             if named_domains:
                 print("Distrik: http://" + TOWER_DOMAIN + "/", flush=True)
                 print("Perusahaan BIZ: http://" + COMPANY_DOMAINS["biz"] + "/", flush=True)

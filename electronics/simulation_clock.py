@@ -2,6 +2,7 @@
 from contextlib import suppress
 import json
 import secrets
+import sqlite3
 from threading import Event, Thread
 import time
 
@@ -42,6 +43,13 @@ def state(db):
         return dict(running=False, interval_ms=2000, last_tick_at=None, last_error="Pengatur waktu belum tersedia.", revision=0)
     return dict(running=bool(row[0]), interval_ms=row[1], last_tick_at=row[2], last_error=row[3], revision=row[4],
                 **cadence(db, row[1]))
+
+
+def public_state(db):
+    """Public clock data never contains internal exception details."""
+    result = state(db)
+    result['last_error'] = 'Simulasi dijeda karena kendala internal.' if result['last_error'] else None
+    return result
 
 
 def configure(db, *, running=None, interval_ms=None):
@@ -91,6 +99,10 @@ class SimulationClock:
                            (due, finished))
             return True
         except Exception as error:
+            if isinstance(error, sqlite3.OperationalError) and any(
+                    word in str(error).lower() for word in ('locked', 'busy')):
+                # Another writer is temporary contention, not a failed business turn.
+                return False
             # The failed business turn is rolled back before recording the failure.
             with self.connect() as db, db:
                 db.execute("BEGIN IMMEDIATE")

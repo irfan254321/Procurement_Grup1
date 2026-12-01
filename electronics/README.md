@@ -134,17 +134,21 @@ Modul keputusan ada di `agents/`, penyimpanan dan kontrol akses di `database/`, 
 
 Memori agen merekam keputusan dan fakta dari state transaksi yang sama. Gunakan `GET /api/memory` atau `GET /api/memory/<role>` untuk membacanya. Uji Python dapat dijalankan dengan `python -m unittest discover -s electronics/tests`, dan uji frontend dengan `node electronics/tests/check-3d-integration.cjs`.
 
-Server menjalankan satu pengatur waktu bersama setiap 2 detik. Browser hanya membaca pembaruan; membuka banyak tab tidak menambah giliran. Server menjalankan agen, menerapkan aturan bisnis, dan menyimpan dunia beserta audit keputusan dalam satu transaksi SQLite. Dunia terus berjalan selama server hidup, meskipun browser ditutup.
+Server menjalankan satu pengatur waktu bersama. Pada kecepatan 1×, siang 06.00–18.00 berlangsung 10 menit dan malam berlangsung 30 detik; toko buka 08.00–17.00. Browser hanya membaca pembaruan; membuka banyak tab tidak menambah giliran. Server menyimpan dunia dan audit keputusan dalam transaksi SQLite. Dunia terus berjalan selama server hidup, meskipun browser ditutup.
 
 | Agen | Model utama | Peran |
 | --- | --- | --- |
-| Pembeli | CatBoost | Menilai minat beli dari harga, anggaran, dan jumlah pesanan. |
-| Penjual | Random Forest | Menilai apakah pelanggan dapat dilayani dengan stok yang tersedia. |
+| Pembeli | Logistic Regression | Benchmark minat beli; mode kalender memakai perilaku pelanggan dan batas anggaran. |
+| Penjual | Gradient Boosting | Benchmark pelayanan; stok aktual tetap menjadi batas wajib. |
 | Stock | Logistic Regression | Memperkirakan kebutuhan restok dari stok, permintaan tercatat, dan titik pesan. |
 | Pengadaan | SVM | Memprioritaskan vendor untuk dimintai penawaran. |
-| Vendor | Gradient Boosting | Menilai tawaran berdasarkan batas harga dan kapasitas. |
+| Vendor | SVM | Benchmark tawaran berdasarkan batas harga dan kapasitas. |
 | Negosiasi | KNN | Menilai apakah tawaran dapat disepakati. |
-| Keuangan | XGBoost | Memprediksi kelayakan pembelian. Keputusan akhir mengikuti aturan kas, anggaran, dan proyeksi laba. |
+| Keuangan | KNN | Membandingkan kelayakan pembelian; keputusan akhir mengikuti kas, anggaran, dan proyeksi laba. |
+
+Mode kalender menggunakan Gradient Boosting Regressor untuk prakiraan permintaan, dua Logistic Regression untuk risiko terlambat/rusak, KNN untuk respons negosiasi, dan SVM untuk prioritas pemasok. Seluruh hasil model ini berasal dari evaluasi sintetis, bukan validasi transaksi elektronik nyata.
+
+Pencatatan beban dan pajak manual BIZ dinonaktifkan secara default, termasuk melalui API. PPN pada faktur pemasok tetap berjalan. `BIZ_MANUAL_FINANCE=1` hanya mengaktifkan kembali kompatibilitas pencatatan manual; perubahan dicatat beserta akun pelakunya. Installer memakai model prediktif yang sudah tersedia (`--ensure`) agar instalasi ulang tidak melatih ulang tanpa kebutuhan.
 
 Saat stok rendah atau kebutuhan mendatang diperkirakan melebihi persediaan, agen Stock mengajukan restok. Jika dana kurang, permintaan tetap tersimpan dan toko melayani penjualan dari stok yang tersedia. Dana pengadaan diisi kembali dari modal barang yang terjual dan 50% laba kotor positif. Saat kas bebas dan anggaran cukup untuk melanjutkan, Pengadaan memproses permintaan yang tertahan.
 
@@ -191,7 +195,12 @@ Three.js merender distrik, animasi agen, dan interior di browser. Model Poly Piz
 | Lokasi | Isi |
 | --- | --- |
 | `install.py` | Instalasi lokal, penyiapan model, dan peluncuran server |
-| `agent.py` | API, giliran simulasi, dan penyimpanan SQLite |
+| `agent.py` | Entry point server, kompatibilitas fungsi lama, dan koordinasi API |
+| `http_support.py` | Transport HTTP, buffering permintaan, header respons, dan listener eksklusif |
+| `world_state.py` | Pembuatan, pemulihan, dan migrasi dunia dengan katalog yang diberikan pemanggil |
+| `auth_api.py` | Batas otorisasi, validasi login, dispatcher, dan proyeksi workspace |
+| `database/account_schema.py` | SQL skema akun dan migrasi lama; transaksi tetap milik pemanggil |
+| `database/storage.py` | Penyimpanan dunia, observasi permintaan harian, dan antrean event |
 | `domain.py`, `train.py` | Katalog, aturan label, pelatihan, dan evaluasi model |
 | `supply_chain.py` | Stok vendor, pemilihan rute, dan pembagian pesanan |
 | `supplier_data.py`, `supplier_training.py` | Profil pemasok, pelatihan, dan prediksi keterlambatan |
@@ -212,6 +221,22 @@ Untuk menjalankan tes tampilan 3D, gunakan Node.js dari folder yang sama.
 
 ```powershell
 node electronics/tests/check-3d-integration.cjs
+```
+
+Tes karakterisasi di `tests/test_refactor_contracts.py` membandingkan respons HTTP,
+snapshot dunia kalender/legacy, dan skema SQLite dengan fixture sebelum refactoring.
+`tests/check-renderer-contracts.cjs` membandingkan markup workspace byte demi byte.
+Fixture sengaja tidak memuat password, token sesi, atau data pengguna. Jangan merekam
+ulang fixture untuk menyembunyikan regresi; investigasi perbedaan terlebih dahulu.
+
+Seluruh pemeriksaan frontend dan simulasi berulang dapat dijalankan dengan:
+
+```powershell
+Get-ChildItem electronics/tests/check-*.cjs | ForEach-Object {
+    node $_.FullName
+    if ($LASTEXITCODE -ne 0) { throw "Frontend check failed: $($_.Name)" }
+}
+.\electronics\.venv\Scripts\python.exe electronics/tests/run_simulation_qa.py --ticks 2400
 ```
 
 

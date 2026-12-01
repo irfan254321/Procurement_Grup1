@@ -235,6 +235,7 @@
 }
 @media (max-width: 540px) {
   .quick-hero { grid-template-columns: 1fr; }
+  .quick-copy h1 { font-size: clamp(2rem, 10vw, 3rem); line-height: .95; overflow-wrap: normal; letter-spacing: -.04em; }
   .quick-label { transform: rotate(2deg); max-width: 16rem; }
   .quick-label strong br { display: none; }
   .cloud-orbit-outer { width: 78%; }

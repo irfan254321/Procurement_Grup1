@@ -35,7 +35,7 @@ def run():
     subprocess.run([str(python), "download_supplier_data.py"], check=True, cwd=ROOT)
     subprocess.run([str(python), "supplier_training.py", "--ensure"], check=True, cwd=ROOT)
 
-    subprocess.run([str(python), "-m", "training.predictive"], check=True, cwd=ROOT)
+    subprocess.run([str(python), "-m", "training.predictive", "--ensure"], check=True, cwd=ROOT)
 
     subprocess.run([str(python), "agent.py"], check=True, cwd=ROOT)
 

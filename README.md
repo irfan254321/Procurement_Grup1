@@ -25,6 +25,7 @@ Tekan **Ctrl+C** di terminal untuk menghentikan server.
 | Lokasi | Fungsi |
 | --- | --- |
 | `electronics/agent.py` | Server lokal, API, dan alur simulasi |
+| `electronics/http_support.py`, `electronics/world_state.py` | Transport HTTP dan lifecycle dunia; fungsi lama tetap tersedia melalui `agent.py` |
 | `electronics/domain.py`, `electronics/finance.py` | Katalog, aturan agen, dan keuangan |
 | `electronics/train.py` | Pelatihan dan evaluasi model agen |
 | `electronics/install.py`, `electronics/requirements.txt` | Instalasi dan dependensi aplikasi |

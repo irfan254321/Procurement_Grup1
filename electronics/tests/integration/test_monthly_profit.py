@@ -1,5 +1,6 @@
 import io
 import json
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -16,6 +17,8 @@ FINANCE = "/api/companies/biz/finance"
 
 class MonthlyProfitTests(unittest.TestCase):
     def setUp(self):
+        # Explicit compatibility mode tests the retained historical ledger engine.
+        self.enterContext(patch.dict(os.environ, {'BIZ_MANUAL_FINANCE':'1'}))
         folder = self.enterContext(TemporaryDirectory())
         self.enterContext(patch.object(agent, "DB", Path(folder) / "district.sqlite3"))
         agent.initialize()
@@ -127,7 +130,7 @@ class MonthlyProfitTests(unittest.TestCase):
         self.assertEqual(self.request(FINANCE)[0], 401)
         self.assertEqual(self.request(FINANCE, token=vendor)[0], 403)
         payload = {"action": "expense", "kind": "payroll", "amount": 100_000}
-        self.assertEqual(self.request(FINANCE, payload, token=vendor)[0], 401)
+        self.assertEqual(self.request(FINANCE, payload, token=vendor)[0], 403)
         self.assertEqual(self.request("/api/finance/expense", payload)[0], 404)
         self.assertEqual(self.request("/api/tax/pay", payload)[0], 404)
         for public in (self.request("/api/world")[1], self.request("/api/step/healthy")[1]):

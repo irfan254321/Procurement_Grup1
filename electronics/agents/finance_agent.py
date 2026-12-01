@@ -8,25 +8,60 @@ from .procurement_agent import mark_review, plan_amounts
 from . import approval
 
 
-def finance(ctx, w, c, p, q, rng, mode, opening):
-    draft = w.get("procurement_drafts", {}).get(c.get("rfq_id"))
-    if c.get("human_authorized"):
-        issues = approval.problems(w, draft) if draft and draft["state"] == "approved" else ["Persetujuan tidak aktif."]
-        if issues:
-            if draft:
-                draft.update(state="stale", reasons=issues, revision=draft["revision"] + 1)
-            mark_review(w, "stale")
-            ctx.record(w, "finance", "Rencana perlu revisi", " ".join(issues))
-            w["phase"] = "buyer"
-            return
-    if not c.get("orders"):
+def _authorization_failed(context, world, case, draft):
+    """Recheck the human-approved draft before any supplier reservation."""
+    issues = approval.problems(world, draft) if draft and draft["state"] == "approved" else ["Persetujuan tidak aktif."]
+    if issues:
+        if draft:
+            draft.update(state="stale", reasons=issues, revision=draft["revision"] + 1)
+        mark_review(world, "stale")
+        context.record(world, "finance", "Rencana perlu revisi", " ".join(issues))
+        world["phase"] = "buyer"
+        return True
+    return False
+
+
+def _ensure_orders(case):
+    """Adapt saved legacy quotes using the original invoice calculations."""
+    if not case.get("orders"):
         # A saved pre-upgrade quote can still complete without inventing freight.
-        goods = round(c["agreed"] * c["restock"], 2)
-        c["orders"] = [{"vendor": c["vendor"], "quantity": c["restock"],
-                         "unit_cost": c["agreed"], "goods_cost": goods,
+        goods = round(case["agreed"] * case["restock"], 2)
+        case["orders"] = [{"vendor": case["vendor"], "quantity": case["restock"],
+                         "unit_cost": case["agreed"], "goods_cost": goods,
                          "freight": 0, "cost": goods, "vat": vat(goods),
                          "invoice": round(goods + vat(goods), 4), "lead_days": 1,
-                         "route": {"name":"Penawaran tersimpan", "path":[c["vendor"],"Gudang BIZ"]}}]
+                         "route": {"name":"Penawaran tersimpan", "path":[case["vendor"],"Gudang BIZ"]}}]
+
+
+def _reserve_purchase(world, case, product, quantity, invoice, decision):
+    """Assign PO lots and reserve stock, capacity, and funds in order."""
+    world["purchase_count"] += 1
+    batch_id = f"PO-{world['purchase_count']:05d}"
+    decision["po"] = batch_id
+    case.update(batch_id=batch_id, planned_quantity=quantity)
+    for index, order in enumerate(case["orders"]):
+        order.update(id=f"{batch_id}-{index+1}", product=product["name"], product_label=product.get("display_name", product["name"]),
+                     invoice_original=order["invoice"], dispatch_day=world["day"],
+                     arrival_day=world["day"] + order["lead_days"],
+                     deadline_day=case.get("deadline_day", world["day"] + case.get("deadline_days", 12)), status="reserved")
+        supplier = world["suppliers"][order["vendor"]]
+        supplier["stock"][product["name"]] -= order["quantity"]
+        supplier["capacity_remaining"] -= order["quantity"]
+    case["orders"].sort(key=lambda order: (order["arrival_day"], order["id"]))
+    world["last_purchase"].update(batch_id=batch_id, orders=case["orders"])
+    world["reserved"] = round(world["reserved"] + invoice, 4)
+    world["fund"] = round(world["fund"]-invoice,4)
+    activate_order(case, case["orders"][0])
+    summarize_purchase(world)
+    if draft := world.get("procurement_drafts", {}).get(case.get("rfq_id")):
+        draft.update(state="committed", revision=draft["revision"] + 1, po=batch_id)
+
+
+def finance(ctx, w, c, p, q, rng, mode, opening):
+    draft = w.get("procurement_drafts", {}).get(c.get("rfq_id"))
+    if c.get("human_authorized") and _authorization_failed(ctx, w, c, draft):
+        return
+    _ensure_orders(c)
     quantity = c.get("planned_quantity", c["restock"])
     amounts = plan_amounts(c["orders"])
     cost = c["total"] = amounts["cost"]
@@ -80,26 +115,7 @@ def finance(ctx, w, c, p, q, rng, mode, opening):
     ctx.record(w,"finance","Pembelian disetujui" if approved else "Pembelian ditahan",
            detail + " ".join(reasons),vector=features)
     if approved:
-        w["purchase_count"] += 1
-        batch_id = f"PO-{w['purchase_count']:05d}"
-        decision["po"] = batch_id
-        c.update(batch_id=batch_id, planned_quantity=quantity)
-        for index, order in enumerate(c["orders"]):
-            order.update(id=f"{batch_id}-{index+1}", product=p["name"], product_label=p.get("display_name", p["name"]),
-                         invoice_original=order["invoice"], dispatch_day=w["day"],
-                         arrival_day=w["day"] + order["lead_days"],
-                         deadline_day=c.get("deadline_day", w["day"] + c.get("deadline_days", 12)), status="reserved")
-            supplier = w["suppliers"][order["vendor"]]
-            supplier["stock"][p["name"]] -= order["quantity"]
-            supplier["capacity_remaining"] -= order["quantity"]
-        c["orders"].sort(key=lambda order: (order["arrival_day"], order["id"]))
-        w["last_purchase"].update(batch_id=batch_id, orders=c["orders"])
-        w["reserved"] = round(w["reserved"] + invoice, 4)
-        w["fund"] = round(w["fund"]-invoice,4)
-        activate_order(c, c["orders"][0])
-        summarize_purchase(w)
-        if draft := w.get("procurement_drafts", {}).get(c.get("rfq_id")):
-            draft.update(state="committed", revision=draft["revision"] + 1, po=batch_id)
+        _reserve_purchase(w, c, p, quantity, invoice, decision)
     elif not enough_cash or not enough_fund:
         hold_restock(w, p["name"], quantity, invoice, c.get("deadline_days", 12))
     else:

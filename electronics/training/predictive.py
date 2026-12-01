@@ -65,4 +65,8 @@ def train():
         for split,data in [('train',training),('validation',validation),('test',test)]:
             for x,y in zip(*data['demand']):writer.writerow([split,*x,y,'synthetic'])
     print(json.dumps(report,indent=2))
-if __name__=='__main__':train()
+if __name__=='__main__':
+    import sys
+    from predictive import bundle
+    if '--ensure' not in sys.argv or bundle() is None or not (DATA/'predictive-metrics.json').is_file():
+        train()
